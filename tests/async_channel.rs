@@ -31,14 +31,14 @@ struct Device {
 }
 
 fn device(seed: u8, name: &str) -> Device {
-    let master = KeyPair::from_seed([seed; 32]);
-    let key = KeyPair::from_seed([seed.wrapping_add(100); 32]);
+    let master = KeyPair::from_seed(&[seed; 32]);
+    let key = KeyPair::from_seed(&[seed.wrapping_add(100); 32]);
     let did = Did::parse(&format!("did:alice:{name}")).unwrap();
     let noise = Keypair::from_secret([seed.wrapping_add(200); 32]);
     let cert = DeviceCert::issue(
         &master,
         &did,
-        key.public().0,
+        *key.public().as_bytes(),
         noise.public(),
         1_800_000_000,
         1_800_086_400,

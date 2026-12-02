@@ -97,14 +97,14 @@ impl PeerPolicy for Policy {
 
 /// The responder's credential and the policy that knows its master
 fn responder() -> (Credential, Policy) {
-    let master = KeyPair::from_seed([0x31; 32]);
-    let device = KeyPair::from_seed([0x32; 32]);
+    let master = KeyPair::from_seed(&[0x31; 32]);
+    let device = KeyPair::from_seed(&[0x32; 32]);
     let did = Did::parse("did:alice:responder").unwrap();
     let noise = Keypair::from_secret(RESPONDER_STATIC);
     let cert = DeviceCert::issue(
         &master,
         &did,
-        device.public().0,
+        *device.public().as_bytes(),
         noise.public(),
         ISSUED_AT,
         NOT_AFTER,

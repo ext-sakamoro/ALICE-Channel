@@ -58,14 +58,14 @@ fn random_seed() -> [u8; 32] {
 /// A device with fresh keys: the master and device signing keys from OS random seeds, the Noise static key
 /// from `Keypair::generate`
 fn party(name: &str) -> Party {
-    let master = KeyPair::from_seed(random_seed());
-    let device = KeyPair::from_seed(random_seed());
+    let master = KeyPair::from_seed(&random_seed());
+    let device = KeyPair::from_seed(&random_seed());
     let did = Did::parse(&format!("did:alice:{name}")).unwrap();
     let noise_static = Keypair::generate().unwrap();
     let cert = DeviceCert::issue(
         &master,
         &did,
-        device.public().0,
+        *device.public().as_bytes(),
         noise_static.public(),
         ISSUED_AT,
         NOT_AFTER,

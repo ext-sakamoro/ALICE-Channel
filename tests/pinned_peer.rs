@@ -38,12 +38,12 @@ const SERVICE: &str = "relay";
 
 /// The operator's master key of the fixture (a fixed seed: test only, never a deployed key)
 fn fixture_master() -> KeyPair {
-    KeyPair::from_seed([0x5a; 32])
+    KeyPair::from_seed(&[0x5a; 32])
 }
 
 /// The service's signing key of the fixture (test only)
 fn service_device() -> KeyPair {
-    KeyPair::from_seed([0x5b; 32])
+    KeyPair::from_seed(&[0x5b; 32])
 }
 
 /// The service's Noise static key of the fixture (test only)
@@ -61,7 +61,7 @@ fn service_cert_for(master: &KeyPair, service: &str, lifetime: u64) -> DeviceCer
         return issue_service_cert(
             master,
             service,
-            service_device().public().0,
+            *service_device().public().as_bytes(),
             service_static().public(),
             ISSUED_AT,
             ISSUED_AT + lifetime,
@@ -70,7 +70,7 @@ fn service_cert_for(master: &KeyPair, service: &str, lifetime: u64) -> DeviceCer
     }
     let subject = service_subject(service).unwrap();
     let text = subject.to_string();
-    let key = service_device().public().0;
+    let key = *service_device().public().as_bytes();
     let mut body = vec![DEVICE_CERT_VERSION];
     body.extend_from_slice(&u16::try_from(text.len()).unwrap().to_be_bytes());
     body.extend_from_slice(text.as_bytes());
@@ -79,7 +79,7 @@ fn service_cert_for(master: &KeyPair, service: &str, lifetime: u64) -> DeviceCer
     body.extend_from_slice(&ISSUED_AT.to_be_bytes());
     body.extend_from_slice(&(ISSUED_AT + lifetime).to_be_bytes());
     body.extend_from_slice(DeviceId::derive(&subject, &key).unwrap().as_bytes());
-    body.extend_from_slice(&master.public().0);
+    body.extend_from_slice(master.public().as_bytes());
     let mut signed = DEVICE_CERT_CONTEXT.to_vec();
     signed.extend_from_slice(&body);
     body.extend_from_slice(&master.sign(&signed).0);
@@ -91,7 +91,7 @@ fn service_cert() -> DeviceCert {
     let cert = issue_service_cert(
         &fixture_master(),
         SERVICE,
-        service_device().public().0,
+        *service_device().public().as_bytes(),
         service_static().public(),
         ISSUED_AT,
         ISSUED_AT + SERVICE_CERT_MAX_LIFETIME_SECS,
@@ -302,11 +302,11 @@ fn refused_at_dial(cert: &DeviceCert, policy: &impl PeerPolicy) -> ChannelError 
 
 #[test]
 fn each_refused_certificate_is_refused_at_dial_with_nothing_sent() {
-    let other_master = KeyPair::from_seed([0x6a; 32]);
+    let other_master = KeyPair::from_seed(&[0x6a; 32]);
     let non_service = DeviceCert::issue(
         &fixture_master(),
         &Did::new("alice", SERVICE),
-        service_device().public().0,
+        *service_device().public().as_bytes(),
         service_static().public(),
         ISSUED_AT,
         ISSUED_AT + 86_400,
@@ -400,13 +400,13 @@ fn a_31_day_service_cert_is_refused_at_dial_and_by_the_device_cert_rules() {
 
 #[test]
 fn a_pinned_peer_that_is_not_a_service_keeps_the_device_cert_rules() {
-    let master = KeyPair::from_seed([0x7a; 32]);
+    let master = KeyPair::from_seed(&[0x7a; 32]);
     let subject = Did::parse("did:alice:carol").unwrap();
     // a 400-day device certificate: no lifetime bound applies outside service subjects
     let cert = DeviceCert::issue(
         &master,
         &subject,
-        service_device().public().0,
+        *service_device().public().as_bytes(),
         service_static().public(),
         ISSUED_AT,
         ISSUED_AT + 400 * 86_400,
@@ -461,14 +461,14 @@ fn a_revoked_service_cert_is_refused_at_dial() {
 fn the_lifetime_rule_also_holds_for_the_certificate_a_responder_proves() {
     // a mutually authenticated datagram handshake: the initiator dials the 30-day certificate, and the
     // responder proves the same subject, signing key and static key with a 31-day one
-    let client_master = KeyPair::from_seed([0x8a; 32]);
+    let client_master = KeyPair::from_seed(&[0x8a; 32]);
     let client_did = Did::parse("did:alice:client").unwrap();
-    let client_device = KeyPair::from_seed([0x8b; 32]);
+    let client_device = KeyPair::from_seed(&[0x8b; 32]);
     let client_static = Keypair::from_secret([0x8c; 32]);
     let client_cert = DeviceCert::issue(
         &client_master,
         &client_did,
-        client_device.public().0,
+        *client_device.public().as_bytes(),
         client_static.public(),
         ISSUED_AT,
         ISSUED_AT + 86_400,

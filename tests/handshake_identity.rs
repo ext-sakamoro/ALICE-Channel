@@ -34,14 +34,14 @@ struct Party {
 }
 
 fn party(seed: u8, name: &str) -> Party {
-    let master = KeyPair::from_seed([seed; 32]);
-    let device = KeyPair::from_seed([seed.wrapping_add(100); 32]);
+    let master = KeyPair::from_seed(&[seed; 32]);
+    let device = KeyPair::from_seed(&[seed.wrapping_add(100); 32]);
     let did = Did::parse(&format!("did:alice:{name}")).unwrap();
     let noise_static = Keypair::from_secret([seed.wrapping_add(200); 32]);
     let cert = DeviceCert::issue(
         &master,
         &did,
-        device.public().0,
+        *device.public().as_bytes(),
         noise_static.public(),
         ISSUED_AT,
         NOT_AFTER,
@@ -275,7 +275,7 @@ fn dialling_a_certificate_for_another_static_key_does_not_open() {
     let not_bobs = DeviceCert::issue(
         &b.master,
         &b.did,
-        KeyPair::from_seed([102; 32]).public().0,
+        *KeyPair::from_seed(&[102; 32]).public().as_bytes(),
         Keypair::from_secret([0x99; 32]).public(),
         ISSUED_AT,
         NOT_AFTER,
@@ -308,7 +308,7 @@ fn a_responder_proving_another_subject_than_the_one_dialled_is_refused() {
     let alias_cert = DeviceCert::issue(
         &b.master,
         &alias,
-        KeyPair::from_seed([102; 32]).public().0,
+        *KeyPair::from_seed(&[102; 32]).public().as_bytes(),
         b.cred.noise_static_public(),
         ISSUED_AT,
         NOT_AFTER,
@@ -370,7 +370,7 @@ fn a_certificate_naming_another_static_key_than_the_handshake_used_is_refused() 
     let mallory = party(3, "mallory");
     let b = party(2, "bob");
     let used = Keypair::from_secret([0x55; 32]);
-    let device = KeyPair::from_seed([103; 32]);
+    let device = KeyPair::from_seed(&[103; 32]);
     let cert = mallory.cred.cert().clone();
     assert_ne!(cert.noise_static(), &used.public());
     let policy_b = Policy::knowing(&[&mallory]);
@@ -451,7 +451,7 @@ fn a_handshake_signature_relayed_from_another_session_is_refused() {
 #[test]
 fn a_credential_needs_the_device_key_and_the_static_key_its_certificate_names() {
     let a = party(1, "alice");
-    let wrong = KeyPair::from_seed([77; 32]);
+    let wrong = KeyPair::from_seed(&[77; 32]);
     assert!(matches!(
         Credential::new(
             wrong,
@@ -462,7 +462,7 @@ fn a_credential_needs_the_device_key_and_the_static_key_its_certificate_names() 
     ));
     assert!(matches!(
         Credential::new(
-            KeyPair::from_seed([101; 32]),
+            KeyPair::from_seed(&[101; 32]),
             a.cred.cert().clone(),
             Keypair::from_secret([5; 32])
         ),
@@ -470,7 +470,7 @@ fn a_credential_needs_the_device_key_and_the_static_key_its_certificate_names() 
     ));
     // the keys the certificate names make a credential
     assert!(Credential::new(
-        KeyPair::from_seed([101; 32]),
+        KeyPair::from_seed(&[101; 32]),
         a.cred.cert().clone(),
         Keypair::from_secret([201; 32])
     )

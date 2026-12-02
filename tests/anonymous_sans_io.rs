@@ -209,14 +209,14 @@ fn the_initiator_machine_talks_to_the_stream_channel() {
     // a host running Initiate over its own transport (here: a TCP stream with the frames written by hand)
     // against the blocking responder
     use std::io::{Read, Write};
-    let master = KeyPair::from_seed([0x51; 32]);
-    let device = KeyPair::from_seed([0x52; 32]);
+    let master = KeyPair::from_seed(&[0x51; 32]);
+    let device = KeyPair::from_seed(&[0x52; 32]);
     let did = Did::parse("did:alice:relay").unwrap();
     let noise = responder_static();
     let cert = DeviceCert::issue(
         &master,
         &did,
-        device.public().0,
+        *device.public().as_bytes(),
         noise.public(),
         1_800_000_000,
         1_800_086_400,

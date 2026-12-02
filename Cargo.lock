@@ -53,7 +53,7 @@ dependencies = [
 [[package]]
 name = "alice-crypto"
 version = "0.7.1"
-source = "git+https://github.com/ext-sakamoro/ALICE-Crypto?branch=main#31583666d8efe63b02c712fd85986e032aead72e"
+source = "git+https://github.com/ext-sakamoro/ALICE-Crypto?branch=main#0d3fc5ef083e2d3d37c1960d188245ecfdb6067e"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -70,8 +70,8 @@ dependencies = [
 
 [[package]]
 name = "alice-identity"
-version = "4.0.0"
-source = "git+https://github.com/ext-sakamoro/ALICE-Identity?branch=main#da37e9b27b223a8e50faf04158faa61e0e43c075"
+version = "5.0.0"
+source = "git+https://github.com/ext-sakamoro/ALICE-Identity?branch=main#a376866afb4829decbd53de2f63546b7591aa560"
 dependencies = [
  "alice-crypto",
  "alice-sign",
@@ -79,8 +79,8 @@ dependencies = [
 
 [[package]]
 name = "alice-sign"
-version = "0.2.0"
-source = "git+https://github.com/ext-sakamoro/ALICE-Sign?branch=main#f5b102b7516af0f3b3522a4497db612b05dc844a"
+version = "0.3.1"
+source = "git+https://github.com/ext-sakamoro/ALICE-Sign?branch=main#2de677c698e38f66cbc0912604d1ed8df40ad1a9"
 dependencies = [
  "ed25519-dalek",
  "sha2 0.11.2",

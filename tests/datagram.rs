@@ -29,14 +29,14 @@ struct Party {
 }
 
 fn party(seed: u8, name: &str) -> Party {
-    let master = KeyPair::from_seed([seed; 32]);
-    let device = KeyPair::from_seed([seed.wrapping_add(100); 32]);
+    let master = KeyPair::from_seed(&[seed; 32]);
+    let device = KeyPair::from_seed(&[seed.wrapping_add(100); 32]);
     let did = Did::parse(&format!("did:alice:{name}")).unwrap();
     let noise_static = Keypair::from_secret([seed.wrapping_add(200); 32]);
     let cert = DeviceCert::issue(
         &master,
         &did,
-        device.public().0,
+        *device.public().as_bytes(),
         noise_static.public(),
         ISSUED_AT,
         NOT_AFTER,

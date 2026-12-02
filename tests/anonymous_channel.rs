@@ -35,9 +35,9 @@ struct Party {
 }
 
 fn party(seed: u8, name: &str) -> Party {
-    let master = KeyPair::from_seed([seed; 32]);
-    let device = KeyPair::from_seed([seed.wrapping_add(100); 32]);
-    let device_public = device.public().0;
+    let master = KeyPair::from_seed(&[seed; 32]);
+    let device = KeyPair::from_seed(&[seed.wrapping_add(100); 32]);
+    let device_public = *device.public().as_bytes();
     let did = Did::parse(&format!("did:alice:{name}")).unwrap();
     let noise = Keypair::from_secret([seed.wrapping_add(200); 32]);
     let cert = DeviceCert::issue(
@@ -161,7 +161,7 @@ fn identifying_values(p: &Party) -> Vec<(&'static str, Vec<u8>)> {
             "noise static public key",
             p.cred.noise_static_public().to_vec(),
         ),
-        ("master public key", p.master.public().0.to_vec()),
+        ("master public key", p.master.public().as_bytes().to_vec()),
         ("certificate signature", cert.signature().to_vec()),
     ]
 }
@@ -294,7 +294,7 @@ fn two_connections_from_one_device_share_no_bytes() {
     for _ in 0..2 {
         // the relay's own keys again (party(1) derives them from seeds 101 and 201): a credential is not Clone
         let cred = Credential::new(
-            KeyPair::from_seed([101; 32]),
+            KeyPair::from_seed(&[101; 32]),
             relay_cert.clone(),
             Keypair::from_secret([201; 32]),
         )

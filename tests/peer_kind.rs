@@ -25,12 +25,12 @@ const SERVICE: &str = "relay";
 
 /// The one master key of the fixture (a fixed seed: test only, never a deployed key)
 fn master() -> KeyPair {
-    KeyPair::from_seed([0x5a; 32])
+    KeyPair::from_seed(&[0x5a; 32])
 }
 
 /// Signing and Noise static keys of the fixture (test only)
 fn device() -> KeyPair {
-    KeyPair::from_seed([0x5b; 32])
+    KeyPair::from_seed(&[0x5b; 32])
 }
 
 fn noise_static() -> Keypair {
@@ -74,7 +74,7 @@ fn service_cert() -> DeviceCert {
     issue_service_cert(
         &master(),
         SERVICE,
-        device().public().0,
+        *device().public().as_bytes(),
         noise_static().public(),
         ISSUED_AT,
         NOT_AFTER,
@@ -86,7 +86,7 @@ fn person_cert() -> DeviceCert {
     DeviceCert::issue(
         &master(),
         &Did::key_ed25519(&master().public()),
-        device().public().0,
+        *device().public().as_bytes(),
         noise_static().public(),
         ISSUED_AT,
         NOT_AFTER,
@@ -107,14 +107,14 @@ fn at_dial(cert: &DeviceCert, policy: &impl PeerPolicy) -> Result<(), String> {
 /// The responder's verdict on a peer that proves `proved` in a datagram handshake, the responder
 /// trusting peers by `policy`; the responder itself is a person under another master, dialled as such
 fn at_responder(proved: DeviceCert, policy: &impl PeerPolicy) -> Result<(), String> {
-    let server_master = KeyPair::from_seed([0x7a; 32]);
+    let server_master = KeyPair::from_seed(&[0x7a; 32]);
     let server_subject = Did::parse("did:alice:server").unwrap();
-    let server_device = KeyPair::from_seed([0x7b; 32]);
+    let server_device = KeyPair::from_seed(&[0x7b; 32]);
     let server_static = Keypair::from_secret([0x7c; 32]);
     let server_cert = DeviceCert::issue(
         &server_master,
         &server_subject,
-        server_device.public().0,
+        *server_device.public().as_bytes(),
         server_static.public(),
         ISSUED_AT,
         NOT_AFTER,
@@ -182,7 +182,7 @@ fn a_service_policy_refuses_another_service() {
     let other = issue_service_cert(
         &master(),
         "push",
-        device().public().0,
+        *device().public().as_bytes(),
         noise_static().public(),
         ISSUED_AT,
         NOT_AFTER,
