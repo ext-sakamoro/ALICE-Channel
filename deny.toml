@@ -11,7 +11,7 @@
 # sibling path dep はゼロ、alice-stubs action は no-op (stub 生成不要)
 
 [graph]
-all-features = false
+all-features = true
 no-default-features = false
 
 [output]
@@ -24,17 +24,9 @@ feature-depth = 1
 db-path = "~/.cargo/advisory-db"
 db-urls = ["https://github.com/rustsec/advisory-db"]
 version = 2
+unmaintained = "all"
+unused-ignored-advisory = "deny"
 yanked = "deny"
-ignore = [
-    # unmaintained / transitive dep 由来の warning (informational only、CVE ではない)
-    "RUSTSEC-2024-0436",  # paste 1.0.15 unmaintained (proc-macro transitive)
-    "RUSTSEC-2025-0141",  # bincode 2.x unmaintained (postcard 移行コスト高)
-    "RUSTSEC-2026-0192",  # ttf-parser unmaintained (egui / font transitive)
-    "RUSTSEC-2026-0204",  # unmaintained (ALICE-* で共通の ignore)
-    "RUSTSEC-2025-0020",  # PyString::from_object buffer overflow (0.24.1+ で fix)
-    "RUSTSEC-2026-0176",  # pyo3 nth/nth_back OOB (0.29 で fix)
-    "RUSTSEC-2026-0177",  # pyo3 PyCFunction::new_closure Sync 欠落 (0.29 で fix)
-]
 
 # ---------------------------------------------------------------------------
 # Licenses (allow-list 方式)
