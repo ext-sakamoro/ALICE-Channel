@@ -6,6 +6,11 @@
 //! the independent oracle of the handshake itself, and these goldens pin the rest of what the crate puts on the
 //! wire (the transport after the handshake, the datagram sealing). Every CI leg (debug and release, x86_64 and
 //! aarch64) must reproduce them bit for bit.
+//!
+//! The constructors with a fixed ephemeral key exist only with the feature `test-vectors`, so this file is
+//! empty without it; CI runs it with the feature through `scripts/run_tests.sh`, which fails when it ran
+//! fewer tests than named (0 included).
+#![cfg(feature = "test-vectors")]
 
 use alice_channel::noise::{HandshakeState, Keypair};
 use alice_crypto::sha256;

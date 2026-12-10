@@ -258,11 +258,12 @@ impl Initiator {
         Self::begin(hs, cred, peer, at)
     }
 
-    /// As [`Self::start_at`] with a fixed ephemeral key, for test vectors only (a reused ephemeral key
-    /// voids the protocol's guarantees)
+    /// As [`Self::start_at`] with a fixed ephemeral key, for test vectors only (feature `test-vectors`,
+    /// off by default: a reused ephemeral key voids the protocol's guarantees)
     ///
     /// # Errors
     /// As [`Self::start_with_clock`]
+    #[cfg(any(test, feature = "test-vectors"))]
     pub fn start_with_ephemeral(
         cred: &Credential,
         policy: &impl PeerPolicy,
@@ -378,10 +379,11 @@ impl Responder {
         self.answer(hs, cred, policy, packet)
     }
 
-    /// As [`Self::respond`] with a fixed ephemeral key, for test vectors only
+    /// As [`Self::respond`] with a fixed ephemeral key, for test vectors only (feature `test-vectors`)
     ///
     /// # Errors
     /// As [`Self::respond`]
+    #[cfg(any(test, feature = "test-vectors"))]
     pub fn respond_with_ephemeral(
         &mut self,
         cred: &Credential,

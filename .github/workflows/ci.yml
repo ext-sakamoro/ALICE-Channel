@@ -170,15 +170,17 @@ jobs:
             exit 1
           fi
 
-      # ALICE-Law G4 / G6: the recorded-bit goldens, the identifier and the Noise vectors;
+      # ALICE-Law G4 / G6: the recorded-bit goldens, the identifier and the Noise vectors (the goldens and the
+      # vectors use the fixed-ephemeral constructors, which exist only with the feature test-vectors);
       # scripts/run_tests.sh fails a binary that ran fewer tests than named
       - name: Law tests (semantics goldens and identifier, Noise vectors)
-        run: scripts/run_tests.sh semantics_golden=4,channel_semantics_id=8,noise_vectors=12 -- cargo test --locked --profile "${CARGO_PROFILE}" --test semantics_golden --test channel_semantics_id --test noise_vectors
+        run: scripts/run_tests.sh semantics_golden=4,channel_semantics_id=8,noise_vectors=12,noise_nk_vectors=8 -- cargo test --locked --profile "${CARGO_PROFILE}" --features test-vectors --test semantics_golden --test channel_semantics_id --test noise_vectors --test noise_nk_vectors
 
-      # the sans-I/O anonymous handshake against the run recorded from the blocking channel (the feature
-      # test-vectors gives the fixed-ephemeral constructors); fewer than 2 tests run (0 included) fails
+      # the sans-I/O anonymous handshake against the run recorded from the blocking channel, and the datagram
+      # packets from fixed keys (the feature test-vectors gives the fixed-ephemeral constructors); fewer tests
+      # than named (0 included) fails
       - name: Anonymous handshake vectors (feature test-vectors)
-        run: scripts/run_tests.sh anonymous_vectors=2 -- cargo test --locked --profile "${CARGO_PROFILE}" --features test-vectors --test anonymous_vectors
+        run: scripts/run_tests.sh anonymous_vectors=2,datagram=22 -- cargo test --locked --profile "${CARGO_PROFILE}" --features test-vectors --test anonymous_vectors --test datagram
 
       # PinnedPeer (one subject under one master key, service certificate rules included), the anonymous
       # handshake over a message transport, and the peer kind a policy expects (a person or a named service,

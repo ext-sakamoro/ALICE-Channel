@@ -2,6 +2,11 @@
 //! cacophony suite (as shipped with the `snow` crate), extracted unchanged into `tests/data/`. Every handshake
 //! and transport message, and the final handshake hash, must come out byte for byte; none of the expected
 //! bytes comes from the code under test.
+//!
+//! The constructors with a fixed ephemeral key exist only with the feature `test-vectors`, so this file is
+//! empty without it; CI runs it with the feature through `scripts/run_tests.sh`, which fails when it ran
+//! fewer tests than named (0 included).
+#![cfg(feature = "test-vectors")]
 
 use alice_channel::noise::{HandshakeState, Keypair, NoiseError};
 

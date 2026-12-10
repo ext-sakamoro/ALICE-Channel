@@ -426,7 +426,9 @@ fn every_packet_of_a_long_run_has_its_own_ciphertext() {
 }
 
 /// The handshake and the first data packets with fixed ephemeral keys and timestamp, byte for byte: the
-/// packet layout, the counter as the nonce and the associated data are all in these bytes
+/// packet layout, the counter as the nonce and the associated data are all in these bytes (the fixed
+/// ephemeral keys need the feature `test-vectors`)
+#[cfg(feature = "test-vectors")]
 #[test]
 fn a_fixed_handshake_gives_fixed_packets() {
     let (a, b) = (party(1, "a"), party(2, "b"));

@@ -5,6 +5,9 @@ All notable changes to ALICE-Channel are documented here. While crates.io is fro
 ## [Unreleased]
 
 ### Changed
+- 固定の一時鍵 (ephemeral) を受け取る公開の関数を全て cargo feature `test-vectors` (既定で off) の裏に移す (破壊的変更): `NkHandshakeState::initiator_with_ephemeral` / `responder_with_ephemeral`、`HandshakeState::initiator_with_ephemeral` / `responder_with_ephemeral`、`datagram::Initiator::start_with_ephemeral`、`datagram::Responder::respond_with_ephemeral` の 6 本 (匿名 handshake の 2 本は既に feature の裏) 一時鍵の使い回しは Noise の保証を無くす (Noise rev 34 の 5.3 / 14 節) ため、出荷する build からは呼べない 利用する repo の main に呼び出しは 0 件 (2026-12-11 の grep)
+  - `scripts/test_vectors_gated.py` は src/ の `pub fn` のうち `e` か名前に `ephemeral` を含む `Keypair` (または `Option<Keypair>`) の引数を持つものを全て数え、表 (`EPHEMERAL`、feature の裏 8 本と `#[cfg(test)]` の module の 1 本) と突き合わせる 表にない関数・見つからない関数・違う gate・0 件は失敗 依存する crate からの呼び出しは 8 本全てを既定の feature と `async` で E0599 (関数名と型の名前を含む行) にし、`test-vectors` を付けた対照で compile できることを見る
+  - 公開の vector と記録した bytes の試験 (`tests/noise_vectors.rs` 12 本、`tests/noise_nk_vectors.rs` 8 本、`tests/semantics_golden.rs` 4 本、`tests/datagram.rs` の `a_fixed_handshake_gives_fixed_packets`) は feature `test-vectors` の時だけ build する CI の Law tests の step は `--features test-vectors` で `noise_nk_vectors=8` を足し、匿名 handshake の vector の step は `datagram=22` を足した (`scripts/run_tests.sh` が本数を数える) preflight を生成し直した
 - 版を 0.2.0 にする (破壊的変更): 公開の API (`PeerPolicy::master_of` が返す `PublicKey`、`peer_cert` / `cert` / `check_cert` の `DeviceCert`、`subject` の `Did`、`sign_handshake` の `ArtifactSignature`) が alice-sign / alice-identity の型を受け渡し、その版が変わるため 利用側は alice-channel "0.2" に上げる
 - 依存: lock の sha2 を 0.11.3 にする (0.11.2 は取り下げ済み、他の依存は動かさない)
 - 依存: alice-sign を 0.3、alice-identity を 5.0 に同時に上げる (片方だけでは 1 つの build に alice-sign が 2 つ入る) `PublicKey` は bytes から直接作れず `from_bytes` が曲線外・非正規・小さい位数の鍵を拒む この crate の公開の API は `PublicKey` を受け渡すので、利用側も alice-sign 0.3 / alice-identity 5.0 の版で揃える 試験は `KeyPair::from_seed(&seed)` と `as_bytes()` に移した (振る舞いは同じ)

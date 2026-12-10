@@ -310,9 +310,10 @@ impl HandshakeState {
         Self::build(Role::Responder, prologue, s, None, None)
     }
 
-    /// As [`Self::initiator`] with a fixed ephemeral key, for the published test vectors only (a reused
-    /// ephemeral key voids the protocol's guarantees)
+    /// As [`Self::initiator`] with a fixed ephemeral key, for the published test vectors only
+    /// (feature `test-vectors`, off by default: a reused ephemeral key voids the protocol's guarantees)
     #[must_use]
+    #[cfg(any(test, feature = "test-vectors"))]
     pub fn initiator_with_ephemeral(
         prologue: &[u8],
         s: Keypair,
@@ -322,8 +323,9 @@ impl HandshakeState {
         Self::build(Role::Initiator, prologue, s, Some(rs), Some(e))
     }
 
-    /// As [`Self::responder`] with a fixed ephemeral key, for the published test vectors only
+    /// As [`Self::responder`] with a fixed ephemeral key, for the published test vectors only (feature `test-vectors`)
     #[must_use]
+    #[cfg(any(test, feature = "test-vectors"))]
     pub fn responder_with_ephemeral(prologue: &[u8], s: Keypair, e: Keypair) -> Self {
         Self::build(Role::Responder, prologue, s, None, Some(e))
     }
