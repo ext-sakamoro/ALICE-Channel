@@ -1,0 +1,326 @@
+//! Lists every function a crate's source makes public, with each parameter's type, by parsing the source
+//! with `syn` (not by matching text): free functions, inherent and trait `impl` methods, trait declarations,
+//! whatever their qualifiers (`const` / `async` / `unsafe` / `extern`) and however their generics are laid
+//! out. Modules are followed from `lib.rs` through `mod` declarations; the `cfg` attributes on the function,
+//! its `impl` or trait and every enclosing module are reported with it.
+//!
+//! A parameter is a key when its type holds `[u8; N]` with N = 32 (a literal, or a `const` of the scanned
+//! source whose value is 32), `[u8; N]` whose N cannot be resolved here (failing closed), or a path whose
+//! last segment is one of the names given with `--key-type`. References, `Option`, tuples and generic
+//! arguments are looked through.
+//!
+//! Usage: `sigscan <src dir> [--key-type Name]...`; one tab-separated line per public function that takes a
+//! key: `fn <TAB> file <TAB> line <TAB> qualified name <TAB> cfg;cfg;... <TAB> param: type | param: type`,
+//! then `scanned <TAB> <functions read>`. Problems (a source that does not parse, a `#[path]` module, a module
+//! file not found, a `.rs` file no module reaches) are lines `problem <TAB> ...` and give exit status 1.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+
+use quote::ToTokens;
+use syn::{
+    Attribute, Expr, FnArg, ImplItem, Item, Lit, Pat, Signature, TraitItem, Type, Visibility,
+};
+
+struct Scan {
+    root: PathBuf,
+    key_types: Vec<String>,
+    consts: BTreeMap<String, Option<u128>>,
+    out: Vec<String>,
+    problems: Vec<String>,
+    read: usize,
+    reached: Vec<PathBuf>,
+}
+
+fn cfgs(attrs: &[Attribute]) -> Vec<String> {
+    attrs
+        .iter()
+        .filter(|a| a.path().is_ident("cfg"))
+        .map(|a| a.meta.to_token_stream().to_string())
+        .collect()
+}
+
+fn int_of(e: &Expr) -> Option<u128> {
+    match e {
+        Expr::Lit(l) => match &l.lit {
+            Lit::Int(i) => i.base10_parse().ok(),
+            _ => None,
+        },
+        Expr::Paren(p) => int_of(&p.expr),
+        Expr::Group(g) => int_of(&g.expr),
+        _ => None,
+    }
+}
+
+impl Scan {
+    fn file_of(&mut self, dir: &Path, name: &str) -> Option<PathBuf> {
+        let a = dir.join(format!("{name}.rs"));
+        let b = dir.join(name).join("mod.rs");
+        match (a.exists(), b.exists()) {
+            (true, false) => Some(a),
+            (false, true) => Some(b),
+            _ => {
+                self.problems.push(format!(
+                    "module `{name}` under {} not found once",
+                    dir.display()
+                ));
+                None
+            }
+        }
+    }
+
+    fn parse(&mut self, path: &Path) -> Option<syn::File> {
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| self.problems.push(format!("{}: {e}", path.display())))
+            .ok()?;
+        syn::parse_file(&text)
+            .map_err(|e| {
+                self.problems
+                    .push(format!("{}: does not parse: {e}", path.display()))
+            })
+            .ok()
+    }
+
+    /// First pass: every `const` of the source, by name (a name defined twice with other values resolves to
+    /// nothing)
+    fn collect_consts(&mut self, items: &[Item], dir: &Path) {
+        for item in items {
+            match item {
+                Item::Const(c) => {
+                    let v = int_of(&c.expr);
+                    let e = self.consts.entry(c.ident.to_string()).or_insert(v);
+                    if *e != v {
+                        *e = None;
+                    }
+                }
+                Item::Impl(i) => {
+                    for it in &i.items {
+                        if let ImplItem::Const(c) = it {
+                            let v = int_of(&c.expr);
+                            let e = self.consts.entry(c.ident.to_string()).or_insert(v);
+                            if *e != v {
+                                *e = None;
+                            }
+                        }
+                    }
+                }
+                Item::Mod(m) => {
+                    let sub = dir.join(m.ident.to_string());
+                    if let Some((_, inner)) = &m.content {
+                        self.collect_consts(inner, &sub);
+                    } else if let Some(p) = self.file_of(dir, &m.ident.to_string()) {
+                        if let Some(f) = self.parse(&p) {
+                            self.collect_consts(&f.items, &sub);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn is_key(&self, t: &Type) -> bool {
+        match t {
+            Type::Array(a) => {
+                let byte = matches!(&*a.elem, Type::Path(p) if p.path.is_ident("u8"));
+                if !byte {
+                    return self.is_key(&a.elem);
+                }
+                match &a.len {
+                    Expr::Path(p) => {
+                        let last = p
+                            .path
+                            .segments
+                            .last()
+                            .map(|s| s.ident.to_string())
+                            .unwrap_or_default();
+                        // a const that is not 32 is not a key; one not resolved here may be
+                        !matches!(self.consts.get(&last), Some(Some(v)) if *v != 32)
+                    }
+                    e => int_of(e).is_none_or(|v| v == 32),
+                }
+            }
+            Type::Reference(r) => self.is_key(&r.elem),
+            Type::Paren(p) => self.is_key(&p.elem),
+            Type::Group(g) => self.is_key(&g.elem),
+            Type::Tuple(t) => t.elems.iter().any(|e| self.is_key(e)),
+            Type::Slice(s) => self.is_key(&s.elem),
+            Type::Ptr(p) => self.is_key(&p.elem),
+            Type::Path(p) => p.path.segments.iter().any(|s| {
+                (std::ptr::eq(s, p.path.segments.last().unwrap())
+                    && self.key_types.iter().any(|k| s.ident == k))
+                    || match &s.arguments {
+                        syn::PathArguments::AngleBracketed(a) => a.args.iter().any(|g| match g {
+                            syn::GenericArgument::Type(t) => self.is_key(t),
+                            _ => false,
+                        }),
+                        _ => false,
+                    }
+            }),
+            _ => false,
+        }
+    }
+
+    fn sig(&mut self, file: &str, owner: &str, sig: &Signature, gates: &[String]) {
+        self.read += 1;
+        let mut keys = Vec::new();
+        for arg in &sig.inputs {
+            if let FnArg::Typed(pt) = arg {
+                if self.is_key(&pt.ty) {
+                    let name = match &*pt.pat {
+                        Pat::Ident(i) => i.ident.to_string(),
+                        p => p.to_token_stream().to_string(),
+                    };
+                    keys.push(format!("{name}: {}", pt.ty.to_token_stream()));
+                }
+            }
+        }
+        if keys.is_empty() {
+            return;
+        }
+        let line = sig.ident.span().start().line;
+        let qual = if owner.is_empty() {
+            sig.ident.to_string()
+        } else {
+            format!("{owner}::{}", sig.ident)
+        };
+        self.out.push(format!(
+            "fn\t{file}\t{line}\t{qual}\t{}\t{}",
+            gates.join(";"),
+            keys.join(" | ")
+        ));
+    }
+
+    fn items(
+        &mut self,
+        items: &[Item],
+        file: &str,
+        dir: &Path,
+        gates: &[String],
+        public_path: bool,
+    ) {
+        for item in items {
+            match item {
+                Item::Fn(f) => {
+                    if public_path && matches!(f.vis, Visibility::Public(_)) {
+                        let g = [gates, &cfgs(&f.attrs)].concat();
+                        self.sig(file, "", &f.sig, &g);
+                    }
+                }
+                Item::Impl(i) => {
+                    let owner = i.self_ty.to_token_stream().to_string().replace(' ', "");
+                    let g = [gates, &cfgs(&i.attrs)].concat();
+                    let trait_impl = i.trait_.is_some();
+                    for it in &i.items {
+                        if let ImplItem::Fn(f) = it {
+                            if public_path && (trait_impl || matches!(f.vis, Visibility::Public(_)))
+                            {
+                                let g2 = [&g[..], &cfgs(&f.attrs)].concat();
+                                self.sig(file, &owner, &f.sig, &g2);
+                            }
+                        }
+                    }
+                }
+                Item::Trait(t) => {
+                    if public_path && matches!(t.vis, Visibility::Public(_)) {
+                        let g = [gates, &cfgs(&t.attrs)].concat();
+                        for it in &t.items {
+                            if let TraitItem::Fn(f) = it {
+                                let g2 = [&g[..], &cfgs(&f.attrs)].concat();
+                                self.sig(file, &t.ident.to_string(), &f.sig, &g2);
+                            }
+                        }
+                    }
+                }
+                Item::Mod(m) => {
+                    if m.attrs.iter().any(|a| a.path().is_ident("path")) {
+                        self.problems
+                            .push(format!("{file}: module `{}` has #[path]", m.ident));
+                        continue;
+                    }
+                    let g = [gates, &cfgs(&m.attrs)].concat();
+                    // a module that is not `pub` hides its functions unless re-exported: read them all anyway
+                    let sub = dir.join(m.ident.to_string());
+                    if let Some((_, inner)) = &m.content {
+                        self.items(inner, file, &sub, &g, public_path);
+                    } else if let Some(p) = self.file_of(dir, &m.ident.to_string()) {
+                        self.reached.push(p.clone());
+                        if let Some(f) = self.parse(&p) {
+                            let rel = p
+                                .strip_prefix(&self.root)
+                                .unwrap_or(&p)
+                                .to_string_lossy()
+                                .replace('\\', "/");
+                            let g2 = [&g[..], &cfgs(&f.attrs)].concat();
+                            self.items(&f.items, &rel, &sub, &g2, public_path);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+fn all_rs(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<_> = rd.filter_map(Result::ok).map(|e| e.path()).collect();
+    entries.sort();
+    for p in entries {
+        if p.is_dir() {
+            all_rs(&p, out);
+        } else if p.extension().is_some_and(|e| e == "rs") {
+            out.push(p);
+        }
+    }
+}
+
+fn main() {
+    let mut args = std::env::args().skip(1);
+    let root = PathBuf::from(
+        args.next()
+            .expect("usage: sigscan <src dir> [--key-type Name]..."),
+    );
+    let mut key_types = Vec::new();
+    while let Some(a) = args.next() {
+        assert_eq!(a, "--key-type", "unknown argument {a}");
+        key_types.push(args.next().expect("--key-type needs a name"));
+    }
+    let mut s = Scan {
+        root: root.clone(),
+        key_types,
+        consts: BTreeMap::new(),
+        out: Vec::new(),
+        problems: Vec::new(),
+        read: 0,
+        reached: Vec::new(),
+    };
+    let lib = root.join("lib.rs");
+    s.reached.push(lib.clone());
+    if let Some(f) = s.parse(&lib) {
+        s.collect_consts(&f.items, &root);
+        let g = cfgs(&f.attrs);
+        s.items(&f.items, "lib.rs", &root, &g, true);
+    }
+    let mut every = Vec::new();
+    all_rs(&root, &mut every);
+    for p in every {
+        if !s.reached.contains(&p) {
+            s.problems
+                .push(format!("{}: no module reaches this file", p.display()));
+        }
+    }
+    let mut text = String::new();
+    for l in &s.out {
+        let _ = writeln!(text, "{l}");
+    }
+    for p in &s.problems {
+        let _ = writeln!(text, "problem\t{p}");
+    }
+    let _ = writeln!(text, "scanned\t{}", s.read);
+    print!("{text}");
+    std::process::exit(i32::from(!s.problems.is_empty()));
+}
