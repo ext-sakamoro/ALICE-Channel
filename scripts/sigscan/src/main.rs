@@ -6,23 +6,34 @@
 //!
 //! A parameter is a key when its type holds `[u8; N]` with N = 32 (a literal, or a `const` of the scanned
 //! source whose value is 32), `[u8; N]` whose N cannot be resolved here (failing closed), or a path whose
-//! last segment is one of the names given with `--key-type`. References, `Option`, tuples and generic
-//! arguments are looked through. A function whose name holds a text given with `--name-contains` is listed
-//! whatever its parameters (its parameters then shown may be empty).
+//! last segment is one of the names given with `--key-type`. References, `Option`, tuples, generic
+//! arguments, associated-type bindings, `impl Trait` and `dyn Trait` bounds are looked through, and a generic
+//! parameter is read through its bounds (inline and `where`, the function's and its `impl`'s or trait's). The
+//! arguments of a closure bound (`Fn(..)`) are not keys the caller passes and are not read. A function whose
+//! name holds a text given with `--name-contains` is listed whatever its parameters (its parameters then
+//! shown may be empty). An item-level macro whose tokens hold `fn` (a `macro_rules!` or a call), and a call
+//! of a macro defined outside the source (other than `compile_error!` / `thread_local!`), are problems: the
+//! functions they expand to are not read here (failing closed).
 //!
 //! Usage: `sigscan <src dir> [--key-type Name]... [--name-contains text]...`; one tab-separated line per public function that takes a
 //! key: `fn <TAB> file <TAB> line <TAB> qualified name <TAB> cfg;cfg;... <TAB> param: type | param: type`,
 //! then `scanned <TAB> <functions read>`. Problems (a source that does not parse, a `#[path]` module, a module
-//! file not found, a `.rs` file no module reaches) are lines `problem <TAB> ...` and give exit status 1.
+//! file not found, a `.rs` file no module reaches, an item macro as above) are lines `problem <TAB> ...` and give exit status 1.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use proc_macro2::{TokenStream, TokenTree};
 use quote::ToTokens;
 use syn::{
-    Attribute, Expr, FnArg, ImplItem, Item, Lit, Pat, Signature, TraitItem, Type, Visibility,
+    Attribute, Expr, FnArg, GenericArgument, Generics, ImplItem, Item, Lit, Pat, PathArguments,
+    Signature, TraitItem, Type, TypeParamBound, Visibility, WherePredicate,
 };
+
+/// how deep a type is read through generic bounds before it counts as a key (a bound naming its own
+/// parameter would loop; failing closed)
+const MAX_DEPTH: usize = 16;
 
 struct Scan {
     root: PathBuf,
@@ -33,6 +44,42 @@ struct Scan {
     problems: Vec<String>,
     read: usize,
     reached: Vec<PathBuf>,
+    /// bounds of the generic parameters in scope (impl or trait, then the function), by name
+    bounds: Vec<(String, Vec<TypeParamBound>)>,
+    /// `macro_rules!` defined in the scanned source (their bodies are checked where defined)
+    local_macros: Vec<String>,
+}
+
+/// item macros from outside the source known to expand to no function
+const NO_FN_MACROS: &[&str] = &["compile_error", "thread_local"];
+
+fn bounds_of(g: &Generics) -> Vec<(String, Vec<TypeParamBound>)> {
+    let mut out: Vec<(String, Vec<TypeParamBound>)> = g
+        .type_params()
+        .map(|p| (p.ident.to_string(), p.bounds.iter().cloned().collect()))
+        .collect();
+    if let Some(w) = &g.where_clause {
+        for pred in &w.predicates {
+            if let WherePredicate::Type(pt) = pred {
+                if let Type::Path(tp) = &pt.bounded_ty {
+                    if tp.qself.is_none() {
+                        if let Some(id) = tp.path.get_ident() {
+                            out.push((id.to_string(), pt.bounds.iter().cloned().collect()));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn holds_fn(ts: &TokenStream) -> bool {
+    ts.clone().into_iter().any(|tt| match tt {
+        TokenTree::Ident(i) => i == "fn",
+        TokenTree::Group(g) => holds_fn(&g.stream()),
+        _ => false,
+    })
 }
 
 fn cfgs(attrs: &[Attribute]) -> Vec<String> {
@@ -96,6 +143,11 @@ impl Scan {
                         *e = None;
                     }
                 }
+                Item::Macro(m) => {
+                    if let Some(id) = &m.ident {
+                        self.local_macros.push(id.to_string());
+                    }
+                }
                 Item::Impl(i) => {
                     for it in &i.items {
                         if let ImplItem::Const(c) = it {
@@ -123,11 +175,43 @@ impl Scan {
     }
 
     fn is_key(&self, t: &Type) -> bool {
+        self.key_at(t, 0)
+    }
+
+    fn bound_is_key(&self, b: &TypeParamBound, d: usize) -> bool {
+        match b {
+            TypeParamBound::Trait(tb) => self.path_is_key(&tb.path, d),
+            _ => false,
+        }
+    }
+
+    fn path_is_key(&self, path: &syn::Path, d: usize) -> bool {
+        path.segments.iter().any(|s| {
+            (std::ptr::eq(s, path.segments.last().unwrap())
+                && self.key_types.iter().any(|k| s.ident == k))
+                || match &s.arguments {
+                    PathArguments::AngleBracketed(a) => a.args.iter().any(|g| match g {
+                        GenericArgument::Type(t) => self.key_at(t, d + 1),
+                        GenericArgument::AssocType(a) => self.key_at(&a.ty, d + 1),
+                        GenericArgument::Constraint(c) => {
+                            c.bounds.iter().any(|b| self.bound_is_key(b, d + 1))
+                        }
+                        _ => false,
+                    }),
+                    _ => false,
+                }
+        })
+    }
+
+    fn key_at(&self, t: &Type, d: usize) -> bool {
+        if d > MAX_DEPTH {
+            return true;
+        }
         match t {
             Type::Array(a) => {
                 let byte = matches!(&*a.elem, Type::Path(p) if p.path.is_ident("u8"));
                 if !byte {
-                    return self.is_key(&a.elem);
+                    return self.key_at(&a.elem, d + 1);
                 }
                 match &a.len {
                     Expr::Path(p) => {
@@ -143,29 +227,65 @@ impl Scan {
                     e => int_of(e).is_none_or(|v| v == 32),
                 }
             }
-            Type::Reference(r) => self.is_key(&r.elem),
-            Type::Paren(p) => self.is_key(&p.elem),
-            Type::Group(g) => self.is_key(&g.elem),
-            Type::Tuple(t) => t.elems.iter().any(|e| self.is_key(e)),
-            Type::Slice(s) => self.is_key(&s.elem),
-            Type::Ptr(p) => self.is_key(&p.elem),
-            Type::Path(p) => p.path.segments.iter().any(|s| {
-                (std::ptr::eq(s, p.path.segments.last().unwrap())
-                    && self.key_types.iter().any(|k| s.ident == k))
-                    || match &s.arguments {
-                        syn::PathArguments::AngleBracketed(a) => a.args.iter().any(|g| match g {
-                            syn::GenericArgument::Type(t) => self.is_key(t),
-                            _ => false,
-                        }),
-                        _ => false,
-                    }
-            }),
+            Type::Reference(r) => self.key_at(&r.elem, d + 1),
+            Type::Paren(p) => self.key_at(&p.elem, d + 1),
+            Type::Group(g) => self.key_at(&g.elem, d + 1),
+            Type::Tuple(t) => t.elems.iter().any(|e| self.key_at(e, d + 1)),
+            Type::Slice(s) => self.key_at(&s.elem, d + 1),
+            Type::Ptr(p) => self.key_at(&p.elem, d + 1),
+            Type::ImplTrait(i) => i.bounds.iter().any(|b| self.bound_is_key(b, d + 1)),
+            Type::TraitObject(o) => o.bounds.iter().any(|b| self.bound_is_key(b, d + 1)),
+            Type::Path(p) => {
+                let generic = p.qself.is_none()
+                    && p.path.get_ident().is_some_and(|id| {
+                        self.bounds.iter().any(|(n, bs)| {
+                            id == n && bs.iter().any(|b| self.bound_is_key(b, d + 1))
+                        })
+                    });
+                generic || self.path_is_key(&p.path, d)
+            }
             _ => false,
         }
     }
 
     fn sig(&mut self, file: &str, owner: &str, sig: &Signature, gates: &[String]) {
         self.read += 1;
+        let outer = self.bounds.len();
+        self.bounds.extend(bounds_of(&sig.generics));
+        self.sig_in_scope(file, owner, sig, gates);
+        self.bounds.truncate(outer);
+    }
+
+    fn macro_problem(&mut self, file: &str, mac: &syn::Macro, name: Option<&syn::Ident>) {
+        let line = mac.path.segments[0].ident.span().start().line;
+        let what = name.map_or_else(
+            || mac.path.to_token_stream().to_string().replace(' ', ""),
+            |n| n.to_string(),
+        );
+        if holds_fn(&mac.tokens) {
+            self.problems.push(format!(
+                "{file}:{line}: item macro `{what}!` holds `fn`: the functions it expands to are not read"
+            ));
+            return;
+        }
+        if name.is_some() {
+            return;
+        }
+        let last = mac
+            .path
+            .segments
+            .last()
+            .map(|s| s.ident.to_string())
+            .unwrap_or_default();
+        let local = mac.path.segments.len() == 1 && self.local_macros.contains(&last);
+        if !local && !NO_FN_MACROS.contains(&last.as_str()) {
+            self.problems.push(format!(
+                "{file}:{line}: item macro `{what}!` is defined outside the source: what it expands to is not read"
+            ));
+        }
+    }
+
+    fn sig_in_scope(&mut self, file: &str, owner: &str, sig: &Signature, gates: &[String]) {
         let mut keys = Vec::new();
         for arg in &sig.inputs {
             if let FnArg::Typed(pt) = arg {
@@ -215,28 +335,43 @@ impl Scan {
                     }
                 }
                 Item::Impl(i) => {
+                    let outer = self.bounds.len();
+                    self.bounds.extend(bounds_of(&i.generics));
                     let owner = i.self_ty.to_token_stream().to_string().replace(' ', "");
                     let g = [gates, &cfgs(&i.attrs)].concat();
                     let trait_impl = i.trait_.is_some();
                     for it in &i.items {
-                        if let ImplItem::Fn(f) = it {
-                            if public_path && (trait_impl || matches!(f.vis, Visibility::Public(_)))
-                            {
-                                let g2 = [&g[..], &cfgs(&f.attrs)].concat();
-                                self.sig(file, &owner, &f.sig, &g2);
+                        match it {
+                            ImplItem::Fn(f) => {
+                                if public_path
+                                    && (trait_impl || matches!(f.vis, Visibility::Public(_)))
+                                {
+                                    let g2 = [&g[..], &cfgs(&f.attrs)].concat();
+                                    self.sig(file, &owner, &f.sig, &g2);
+                                }
                             }
+                            ImplItem::Macro(m) => self.macro_problem(file, &m.mac, None),
+                            _ => {}
                         }
                     }
+                    self.bounds.truncate(outer);
                 }
                 Item::Trait(t) => {
                     if public_path && matches!(t.vis, Visibility::Public(_)) {
+                        let outer = self.bounds.len();
+                        self.bounds.extend(bounds_of(&t.generics));
                         let g = [gates, &cfgs(&t.attrs)].concat();
                         for it in &t.items {
-                            if let TraitItem::Fn(f) = it {
-                                let g2 = [&g[..], &cfgs(&f.attrs)].concat();
-                                self.sig(file, &t.ident.to_string(), &f.sig, &g2);
+                            match it {
+                                TraitItem::Fn(f) => {
+                                    let g2 = [&g[..], &cfgs(&f.attrs)].concat();
+                                    self.sig(file, &t.ident.to_string(), &f.sig, &g2);
+                                }
+                                TraitItem::Macro(m) => self.macro_problem(file, &m.mac, None),
+                                _ => {}
                             }
                         }
+                        self.bounds.truncate(outer);
                     }
                 }
                 Item::Mod(m) => {
@@ -263,6 +398,7 @@ impl Scan {
                         }
                     }
                 }
+                Item::Macro(m) => self.macro_problem(file, &m.mac, m.ident.as_ref()),
                 _ => {}
             }
         }
@@ -309,6 +445,8 @@ fn main() {
         problems: Vec::new(),
         read: 0,
         reached: Vec::new(),
+        bounds: Vec::new(),
+        local_macros: Vec::new(),
     };
     let lib = root.join("lib.rs");
     s.reached.push(lib.clone());

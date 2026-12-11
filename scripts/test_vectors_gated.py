@@ -230,6 +230,13 @@ TOOTH = {
     "trait_impl": "pub struct K;\nimpl From<[u8; 32]> for K {\n    fn from(b: [u8; 32]) -> Self {\n        K\n    }\n}\n",
     "named": "pub fn start_with_ephemeral(e: &[u8]) {}\n",
     "foreign_len": "pub fn start(e: [u8; other_crate::LEN]) {}\n",
+    "impl_trait": "pub fn go(e: impl Into<Keypair>) {}\n",
+    "generic_bound": "pub fn go<E: Into<Keypair>>(e: E) {}\n",
+    "where_bound": "pub fn go<E>(e: E)\nwhere\n    E: Into<Keypair>,\n{\n}\n",
+    "impl_generic": "pub struct W<T>(T);\nimpl<T: Into<Keypair>> W<T> {\n    pub fn new(t: T) -> Self {\n        W(t)\n    }\n}\n",
+    "dyn_bound": "pub fn go(e: Box<dyn AsRef<[u8; 32]>>) {}\n",
+    "assoc_type": "pub fn go(e: impl Iterator<Item = Keypair>) {}\n",
+    "bound_cycle": "pub fn go<E: Into<E>>(e: E) {}\n",
     "file_module": None,
 }
 
@@ -265,6 +272,19 @@ def self_check(scan=None) -> tuple[int, list[str]]:
         problems.append(f"self-check: an ungated EPHEMERAL function was not reported: {found}")
     else:
         print("ok   self-check: ungated EPHEMERAL function reported")
+    # an item macro the scan cannot expand is reported, both when its tokens hold `fn` and when it comes from
+    # outside the source
+    for label, body, needle in (
+        ("macro_rules holding fn", "macro_rules! m {\n    () => {\n        pub fn go(e: [u8; 32]) {}\n    };\n}\nm!();\n", "holds `fn`"),
+        ("outside macro call", "other_crate::make_setup!(Go);\n", "is defined outside the source"),
+    ):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "lib.rs").write_text(body, encoding="utf-8")
+            _, found = scan(Path(d))
+        if not any(needle in p for p in found):
+            problems.append(f"self-check: an item macro ({label}) was not reported: {found}")
+        else:
+            print(f"ok   self-check: item macro ({label}) reported")
     phantom = ("noise.rs", "HandshakeState::removed_since")
     NOT_EPHEMERAL[phantom] = "a row for a function that does not exist"
     try:
@@ -275,11 +295,14 @@ def self_check(scan=None) -> tuple[int, list[str]]:
         problems.append(f"self-check: a stale NOT_EPHEMERAL row was not reported: {found}")
     else:
         print("ok   self-check: stale row reported")
-    return len(TOOTH) + 2, problems
+    return len(TOOTH) + EXTRA_CHECKS, problems
 
+
+# checks the self-check runs besides one per TOOTH: the ungated EPHEMERAL function, two item macros, the stale row
+EXTRA_CHECKS = 4
 
 # what the self-check looks for in a scan's report, per check (a canned report holds them all)
-SELF_CHECK_NEEDLES = ['in neither EPHEMERAL nor NOT_EPHEMERAL', 'is gated as None', '`HandshakeState::removed_since` is listed and was not found']
+SELF_CHECK_NEEDLES = ['in neither EPHEMERAL nor NOT_EPHEMERAL', 'is gated as None', 'holds `fn`', 'is defined outside the source', '`HandshakeState::removed_since` is listed and was not found']
 
 
 def self_check_bites() -> tuple[int, list[str]]:
@@ -287,7 +310,7 @@ def self_check_bites() -> tuple[int, list[str]]:
     (so a self-check that passed whatever the scan said would be caught)"""
     problems = []
     every = [f"x {n} y" for n in SELF_CHECK_NEEDLES]
-    total = len(TOOTH) + 2
+    total = len(TOOTH) + EXTRA_CHECKS
     _, none = self_check(lambda src=None: (0, []))
     if len(none) != total:
         problems.append(f"self-check bite: a scan that reports nothing gave {len(none)} of {total} failures")
