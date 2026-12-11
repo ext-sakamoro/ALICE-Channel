@@ -7,9 +7,10 @@
 //! A parameter is a key when its type holds `[u8; N]` with N = 32 (a literal, or a `const` of the scanned
 //! source whose value is 32), `[u8; N]` whose N cannot be resolved here (failing closed), or a path whose
 //! last segment is one of the names given with `--key-type`. References, `Option`, tuples and generic
-//! arguments are looked through.
+//! arguments are looked through. A function whose name holds a text given with `--name-contains` is listed
+//! whatever its parameters (its parameters then shown may be empty).
 //!
-//! Usage: `sigscan <src dir> [--key-type Name]...`; one tab-separated line per public function that takes a
+//! Usage: `sigscan <src dir> [--key-type Name]... [--name-contains text]...`; one tab-separated line per public function that takes a
 //! key: `fn <TAB> file <TAB> line <TAB> qualified name <TAB> cfg;cfg;... <TAB> param: type | param: type`,
 //! then `scanned <TAB> <functions read>`. Problems (a source that does not parse, a `#[path]` module, a module
 //! file not found, a `.rs` file no module reaches) are lines `problem <TAB> ...` and give exit status 1.
@@ -26,6 +27,7 @@ use syn::{
 struct Scan {
     root: PathBuf,
     key_types: Vec<String>,
+    names: Vec<String>,
     consts: BTreeMap<String, Option<u128>>,
     out: Vec<String>,
     problems: Vec<String>,
@@ -176,7 +178,11 @@ impl Scan {
                 }
             }
         }
-        if keys.is_empty() {
+        let named = self
+            .names
+            .iter()
+            .any(|n| sig.ident.to_string().contains(n.as_str()));
+        if keys.is_empty() && !named {
             return;
         }
         let line = sig.ident.span().start().line;
@@ -285,13 +291,19 @@ fn main() {
             .expect("usage: sigscan <src dir> [--key-type Name]..."),
     );
     let mut key_types = Vec::new();
+    let mut names = Vec::new();
     while let Some(a) = args.next() {
-        assert_eq!(a, "--key-type", "unknown argument {a}");
-        key_types.push(args.next().expect("--key-type needs a name"));
+        let v = args.next().unwrap_or_else(|| panic!("{a} needs a value"));
+        match a.as_str() {
+            "--key-type" => key_types.push(v),
+            "--name-contains" => names.push(v),
+            _ => panic!("unknown argument {a}"),
+        }
     }
     let mut s = Scan {
         root: root.clone(),
         key_types,
+        names,
         consts: BTreeMap::new(),
         out: Vec::new(),
         problems: Vec::new(),

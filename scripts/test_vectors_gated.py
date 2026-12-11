@@ -6,7 +6,7 @@
 - the source: every public function under src/ (free functions, inherent and trait `impl` methods, public
   trait declarations, with any `const` / `async` / `unsafe` qualifier) with a parameter whose type holds a key
   (`Keypair`, or `[u8; N]` with N = 32 or a const of value 32, or an N this crate cannot resolve), whatever
-  the parameter is called, is in exactly one of EPHEMERAL (gated as listed there: a `cfg` naming
+  the parameter is called, or whose name contains `ephemeral`, is in exactly one of EPHEMERAL (gated as listed there: a `cfg` naming
   `feature = "test-vectors"` on the function or around it, or a `cfg(test)` scope, not public API) or
   NOT_EPHEMERAL (with the reason it does not take an ephemeral key), keyed by file and `Type::function`.
   The signatures are read by parsing the source with syn (scripts/sigscan, modules followed from lib.rs;
@@ -15,7 +15,8 @@
   a reason under 12 characters, or 0 read or found is a failure. A self-check runs the scan on synthetic
   sources, one fixed-ephemeral function per form a text match misses (parameter named `kp`, `[u8; 32]`, a
   const length, a foreign length, `const fn`, `async fn`, `unsafe fn`, generics over several lines,
-  `Option<Keypair>`, a trait impl, a file module), and on the real source with a stale row; it fails unless
+  `Option<Keypair>`, a trait impl, `ephemeral` in the name with a `&[u8]` key, a file module), an
+  EPHEMERAL function without its gate, and on the real source with a stale row; it fails unless
   each is reported
 - the manifest: `test-vectors` is a feature, it is not in `default`, and no other feature names it
   (`test-vectors`, `dep:...` or `alice-channel/test-vectors` in its list)
@@ -152,10 +153,10 @@ SIGSCAN = ROOT / "scripts" / "sigscan"
 
 
 def sigscan(src: Path) -> tuple[int, dict[tuple[str, str], list[str]], list[str]]:
-    """the public functions under `src` that take a key, read by parsing the source with syn
+    """the public functions under `src` that take a key or have `ephemeral` in their name, read by parsing the source with syn
     (scripts/sigscan): (functions read, (file, qualified name) -> cfg attributes, problems)"""
     args = ["cargo", "run", "--quiet", "--release", "--locked", "--manifest-path", str(SIGSCAN / "Cargo.toml"),
-            "--target-dir", str(ROOT / "target" / "sigscan"), "--", str(src)]
+            "--target-dir", str(ROOT / "target" / "sigscan"), "--", str(src), "--name-contains", "ephemeral"]
     for k in KEY_TYPES:
         args += ["--key-type", k]
     out = subprocess.run(args, capture_output=True, text=True, check=False)
@@ -227,6 +228,7 @@ TOOTH = {
     "unsafe_fn": "pub unsafe fn go(kp: &Keypair) {}\n",
     "multiline_generics": "pub fn x<\n    T,\n>(t: T, kp: Option<Keypair>) {}\n",
     "trait_impl": "pub struct K;\nimpl From<[u8; 32]> for K {\n    fn from(b: [u8; 32]) -> Self {\n        K\n    }\n}\n",
+    "named": "pub fn start_with_ephemeral(e: &[u8]) {}\n",
     "foreign_len": "pub fn start(e: [u8; other_crate::LEN]) {}\n",
     "file_module": None,
 }
@@ -252,6 +254,15 @@ def self_check() -> tuple[int, list[str]]:
         else:
             print(f"ok   self-check: `{name}` tooth reported")
     # a listed function that is gone is reported (a stale row would otherwise hide a renamed one)
+    # an EPHEMERAL function without its gate is reported
+    with tempfile.TemporaryDirectory() as d:
+        (Path(d) / "lib.rs").write_text("pub mod datagram;\n", encoding="utf-8")
+        (Path(d) / "datagram.rs").write_text("pub struct Initiator;\nimpl Initiator {\n    pub fn start_with_ephemeral(ephemeral: Keypair) {}\n}\n", encoding="utf-8")
+        _, found = source_problems(Path(d))
+    if not any("is gated as None" in p for p in found):
+        problems.append(f"self-check: an ungated EPHEMERAL function was not reported: {found}")
+    else:
+        print("ok   self-check: ungated EPHEMERAL function reported")
     phantom = ("noise.rs", "HandshakeState::removed_since")
     NOT_EPHEMERAL[phantom] = "a row for a function that does not exist"
     try:
@@ -262,7 +273,7 @@ def self_check() -> tuple[int, list[str]]:
         problems.append(f"self-check: a stale NOT_EPHEMERAL row was not reported: {found}")
     else:
         print("ok   self-check: stale row reported")
-    return len(TOOTH) + 1, problems
+    return len(TOOTH) + 2, problems
 
 
 def manifest_problems() -> tuple[int, list[str]]:
