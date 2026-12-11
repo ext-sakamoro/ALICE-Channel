@@ -76,12 +76,6 @@ reason = "the response datagram of the datagram handshake"
 
 [[function]]
 file = "src/datagram.rs"
-name = "respond_with_ephemeral"
-class = "datagram handshake"
-reason = "the response datagram with a given ephemeral key (the tests)"
-
-[[function]]
-file = "src/datagram.rs"
 name = "response"
 class = "datagram handshake"
 reason = "the response datagram a responder sends"
@@ -109,12 +103,6 @@ file = "src/datagram.rs"
 name = "start_at"
 class = "datagram handshake"
 reason = "the initiation datagram of the datagram handshake, with its TAI64N label"
-
-[[function]]
-file = "src/datagram.rs"
-name = "start_with_ephemeral"
-class = "datagram handshake"
-reason = "the initiation datagram with a given ephemeral key (the tests)"
 
 [[function]]
 file = "src/lib.rs"
@@ -172,12 +160,6 @@ reason = "the prologue bytes and the peer's static public key of a handshake"
 
 [[function]]
 file = "src/noise.rs"
-name = "initiator_with_ephemeral"
-class = "handshake input"
-reason = "the prologue and keys of a handshake with a given ephemeral key (the test vectors)"
-
-[[function]]
-file = "src/noise.rs"
 name = "open"
 class = "datagram ciphertext"
 reason = "one received datagram opened under the session's cipher"
@@ -217,12 +199,6 @@ file = "src/noise.rs"
 name = "responder"
 class = "handshake input"
 reason = "the prologue bytes of a handshake"
-
-[[function]]
-file = "src/noise.rs"
-name = "responder_with_ephemeral"
-class = "handshake input"
-reason = "the prologue and keys of a handshake with a given ephemeral key (the test vectors)"
 
 [[function]]
 file = "src/noise.rs"
@@ -286,12 +262,6 @@ reason = "the prologue bytes and the responder's static public key of an NK hand
 
 [[function]]
 file = "src/noise/nk.rs"
-name = "initiator_with_ephemeral"
-class = "handshake input"
-reason = "the prologue and keys of an NK handshake with a given ephemeral key (the test vectors)"
-
-[[function]]
-file = "src/noise/nk.rs"
 name = "read_message"
 class = "handshake message"
 reason = "a received Noise NK handshake message and its payload"
@@ -301,12 +271,6 @@ file = "src/noise/nk.rs"
 name = "responder"
 class = "handshake input"
 reason = "the prologue bytes of an NK handshake"
-
-[[function]]
-file = "src/noise/nk.rs"
-name = "responder_with_ephemeral"
-class = "handshake input"
-reason = "the prologue and keys of an NK handshake with a given ephemeral key (the test vectors)"
 
 [[function]]
 file = "src/noise/nk.rs"
