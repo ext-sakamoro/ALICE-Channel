@@ -9,7 +9,7 @@
 //! last segment is one of the names given with `--key-type`. References, `Option`, tuples, generic arguments,
 //! associated-type bindings, `impl Trait` and `dyn Trait` bounds are looked through, and a generic parameter
 //! is read through its bounds (inline and `where`, the function's and its `impl`'s or trait's). A local
-//! `type` alias is read through its target (an alias defined twice with other targets counts as a key), and
+//! `type` alias, reached by any path, is read through its target (an alias defined twice with other targets counts as a key), and
 //! `Self` in an `impl` is that `impl`'s type. The arguments of a closure bound (`Fn(..)`) are not keys the
 //! caller passes and are not read. A function whose name holds a text given with `--name-contains` is listed
 //! whatever its parameters (its parameters then shown may be empty). An item-level macro whose tokens hold
@@ -54,6 +54,8 @@ struct Scan {
     aliases: BTreeMap<String, Option<Type>>,
     /// the `Self` of the `impl` being read
     self_ty: Option<Type>,
+    /// the aliases being resolved now (outermost first)
+    resolving: std::cell::RefCell<Vec<String>>,
 }
 
 /// item macros from outside the source known to expand to no function
@@ -261,14 +263,22 @@ impl Scan {
             }
             Type::Path(p)
                 if p.qself.is_none()
-                    && p.path.segments.len() == 1
-                    && self
-                        .aliases
-                        .contains_key(&p.path.segments[0].ident.to_string()) =>
+                    && p.path.segments.last().is_some_and(|s| {
+                        let name = s.ident.to_string();
+                        self.aliases.contains_key(&name) && !self.resolving.borrow().contains(&name)
+                    }) =>
             {
-                // a local alias is read through its target; one whose target is not known counts as a key
-                match &self.aliases[&p.path.segments[0].ident.to_string()] {
-                    Some(target) => self.key_at(target, d + 1) || self.path_is_key(&p.path, d),
+                // a local alias, reached by any path (`K`, `m::K`, `crate::m::K`), is read through its target; one
+                // whose target is not known counts as a key. An alias being resolved is not resolved again (a
+                // target naming a type of the same name elsewhere, `type Result<T> = core::result::Result<T, E>`)
+                let name = p.path.segments.last().unwrap().ident.to_string();
+                match &self.aliases[&name] {
+                    Some(target) => {
+                        self.resolving.borrow_mut().push(name);
+                        let key = self.key_at(target, d + 1);
+                        self.resolving.borrow_mut().pop();
+                        key || self.path_is_key(&p.path, d)
+                    }
                     None => true,
                 }
             }
@@ -488,6 +498,7 @@ fn main() {
         local_macros: Vec::new(),
         aliases: BTreeMap::new(),
         self_ty: None,
+        resolving: std::cell::RefCell::new(Vec::new()),
     };
     let lib = root.join("lib.rs");
     s.reached.push(lib.clone());
