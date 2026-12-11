@@ -6,14 +6,16 @@
 //!
 //! A parameter is a key when its type holds `[u8; N]` with N = 32 (a literal, or a `const` of the scanned
 //! source whose value is 32), `[u8; N]` whose N cannot be resolved here (failing closed), or a path whose
-//! last segment is one of the names given with `--key-type`. References, `Option`, tuples, generic
-//! arguments, associated-type bindings, `impl Trait` and `dyn Trait` bounds are looked through, and a generic
-//! parameter is read through its bounds (inline and `where`, the function's and its `impl`'s or trait's). The
-//! arguments of a closure bound (`Fn(..)`) are not keys the caller passes and are not read. A function whose
-//! name holds a text given with `--name-contains` is listed whatever its parameters (its parameters then
-//! shown may be empty). An item-level macro whose tokens hold `fn` (a `macro_rules!` or a call), and a call
-//! of a macro defined outside the source (other than `compile_error!` / `thread_local!`), are problems: the
-//! functions they expand to are not read here (failing closed).
+//! last segment is one of the names given with `--key-type`. References, `Option`, tuples, generic arguments,
+//! associated-type bindings, `impl Trait` and `dyn Trait` bounds are looked through, and a generic parameter
+//! is read through its bounds (inline and `where`, the function's and its `impl`'s or trait's). A local
+//! `type` alias is read through its target (an alias defined twice with other targets counts as a key), and
+//! `Self` in an `impl` is that `impl`'s type. The arguments of a closure bound (`Fn(..)`) are not keys the
+//! caller passes and are not read. A function whose name holds a text given with `--name-contains` is listed
+//! whatever its parameters (its parameters then shown may be empty). An item-level macro whose tokens hold
+//! `fn` (a `macro_rules!` or a call), and a call of a macro defined outside the source (other than
+//! `compile_error!` / `thread_local!`), are problems: the functions they expand to are not read here (failing
+//! closed).
 //!
 //! Usage: `sigscan <src dir> [--key-type Name]... [--name-contains text]...`; one tab-separated line per public function that takes a
 //! key: `fn <TAB> file <TAB> line <TAB> qualified name <TAB> cfg;cfg;... <TAB> param: type | param: type`,
@@ -48,6 +50,10 @@ struct Scan {
     bounds: Vec<(String, Vec<TypeParamBound>)>,
     /// `macro_rules!` defined in the scanned source (their bodies are checked where defined)
     local_macros: Vec<String>,
+    /// `type` aliases of the source, by name (a name defined twice with other targets resolves to nothing)
+    aliases: BTreeMap<String, Option<Type>>,
+    /// the `Self` of the `impl` being read
+    self_ty: Option<Type>,
 }
 
 /// item macros from outside the source known to expand to no function
@@ -148,6 +154,20 @@ impl Scan {
                         self.local_macros.push(id.to_string());
                     }
                 }
+                Item::Type(ty) => {
+                    let v = (*ty.ty).clone();
+                    let text = v.to_token_stream().to_string();
+                    let e = self
+                        .aliases
+                        .entry(ty.ident.to_string())
+                        .or_insert_with(|| Some(v));
+                    if !e
+                        .as_ref()
+                        .is_some_and(|e| e.to_token_stream().to_string() == text)
+                    {
+                        *e = None;
+                    }
+                }
                 Item::Impl(i) => {
                     for it in &i.items {
                         if let ImplItem::Const(c) = it {
@@ -235,6 +255,23 @@ impl Scan {
             Type::Ptr(p) => self.key_at(&p.elem, d + 1),
             Type::ImplTrait(i) => i.bounds.iter().any(|b| self.bound_is_key(b, d + 1)),
             Type::TraitObject(o) => o.bounds.iter().any(|b| self.bound_is_key(b, d + 1)),
+            Type::Path(p) if p.qself.is_none() && p.path.is_ident("Self") => {
+                // `Self` is the type of the enclosing `impl` (in a trait declaration it is not known here)
+                self.self_ty.as_ref().is_some_and(|s| self.key_at(s, d + 1))
+            }
+            Type::Path(p)
+                if p.qself.is_none()
+                    && p.path.segments.len() == 1
+                    && self
+                        .aliases
+                        .contains_key(&p.path.segments[0].ident.to_string()) =>
+            {
+                // a local alias is read through its target; one whose target is not known counts as a key
+                match &self.aliases[&p.path.segments[0].ident.to_string()] {
+                    Some(target) => self.key_at(target, d + 1) || self.path_is_key(&p.path, d),
+                    None => true,
+                }
+            }
             Type::Path(p) => {
                 let generic = p.qself.is_none()
                     && p.path.get_ident().is_some_and(|id| {
@@ -337,6 +374,7 @@ impl Scan {
                 Item::Impl(i) => {
                     let outer = self.bounds.len();
                     self.bounds.extend(bounds_of(&i.generics));
+                    let outer_self = self.self_ty.replace((*i.self_ty).clone());
                     let owner = i.self_ty.to_token_stream().to_string().replace(' ', "");
                     let g = [gates, &cfgs(&i.attrs)].concat();
                     let trait_impl = i.trait_.is_some();
@@ -355,6 +393,7 @@ impl Scan {
                         }
                     }
                     self.bounds.truncate(outer);
+                    self.self_ty = outer_self;
                 }
                 Item::Trait(t) => {
                     if public_path && matches!(t.vis, Visibility::Public(_)) {
@@ -447,6 +486,8 @@ fn main() {
         reached: Vec::new(),
         bounds: Vec::new(),
         local_macros: Vec::new(),
+        aliases: BTreeMap::new(),
+        self_ty: None,
     };
     let lib = root.join("lib.rs");
     s.reached.push(lib.clone());

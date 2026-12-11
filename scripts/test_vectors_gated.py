@@ -237,6 +237,10 @@ TOOTH = {
     "dyn_bound": "pub fn go(e: Box<dyn AsRef<[u8; 32]>>) {}\n",
     "assoc_type": "pub fn go(e: impl Iterator<Item = Keypair>) {}\n",
     "bound_cycle": "pub fn go<E: Into<E>>(e: E) {}\n",
+    "alias_key": "pub type Held = Keypair;\npub fn go(e: Held) {}\n",
+    "alias_array": "pub type Secret = [u8; 32];\npub fn go(e: &Secret) {}\n",
+    "alias_twice": "pub mod a {\n    pub type S = u64;\n}\npub mod b {\n    pub type S = u8;\n}\npub fn go(e: S) {}\n",
+    "self_in_impl": "pub struct Keypair;\nimpl Keypair {\n    pub fn same(&self, other: Self) -> bool {\n        true\n    }\n}\n",
     "file_module": None,
 }
 
