@@ -14,7 +14,7 @@ use std::time::Duration;
 use alice_channel::noise::nk::NkHandshakeState;
 use alice_channel::noise::{HandshakeState, Keypair};
 use alice_channel::{
-    AnonymousChannel, ChannelError, Credential, PeerPolicy, ReadTimeout, SecureChannel,
+    AnonymousChannel, ChannelError, Credential, PeerPolicy, ReadTimeout, SecureChannel, TimeoutSet,
     ANONYMOUS_PROLOGUE, FIRST_MESSAGE_LEN, PROLOGUE,
 };
 use alice_identity::artifact::Revocation;
@@ -114,6 +114,9 @@ impl ReadTimeout for Recording {
     fn set_read_timeout(&self, t: Option<Duration>) -> std::io::Result<()> {
         self.inner.set_read_timeout(t)
     }
+    fn set_read_timeout_or_shut(&self, t: Option<Duration>) -> std::io::Result<TimeoutSet> {
+        self.inner.set_read_timeout_or_shut(t)
+    }
 }
 
 fn pair<A, B, RA, RB>(server: A, client: B) -> (RA, RB)
@@ -136,17 +139,31 @@ fn write_frame(s: &mut TcpStream, b: &[u8]) {
 }
 
 /// What the peer wrote back within `SHORT` (nothing, for a refused first message)
+///
+/// A peer that refused may already have closed, and an Apple system then takes no timeout on the socket
+/// ([`TimeoutSet::ShutDown`]); its read returns at once, which a watchdog holds it to instead of trusting
 fn read_back(s: &mut TcpStream) -> Vec<u8> {
-    s.set_read_timeout(Some(SHORT)).unwrap();
-    let mut out = Vec::new();
-    let mut buf = [0u8; 512];
-    while let Ok(n) = s.read(&mut buf) {
-        if n == 0 {
-            break;
+    let set = s.set_read_timeout_or_shut(Some(SHORT)).unwrap();
+    let mut r = s.try_clone().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        let mut out = Vec::new();
+        let mut buf = [0u8; 512];
+        while let Ok(n) = r.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            out.extend_from_slice(&buf[..n]);
         }
-        out.extend_from_slice(&buf[..n]);
-    }
-    out
+        let _ = tx.send(out);
+    });
+    // SHORT bounds the read when the timeout is in force; a shut-down socket must not wait at all
+    let limit = match set {
+        TimeoutSet::Applied => SHORT * 10,
+        TimeoutSet::ShutDown => SHORT,
+    };
+    rx.recv_timeout(limit)
+        .unwrap_or_else(|_| panic!("the read did not return within {limit:?} ({set:?})"))
 }
 
 /// Every identifying value a device holds, as byte strings to search for

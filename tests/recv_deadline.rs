@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use alice_channel::noise::Keypair;
 use alice_channel::{
-    AnonymousChannel, ChannelError, Credential, PeerPolicy, ReadTimeout, SecureChannel,
+    AnonymousChannel, ChannelError, Credential, PeerPolicy, ReadTimeout, SecureChannel, TimeoutSet,
 };
 use alice_identity::artifact::Revocation;
 use alice_identity::device_cert::DeviceCert;
@@ -363,4 +363,79 @@ fn a_timeout_that_cannot_set_back_the_stream_timeout_poisons_the_channel() {
             "{name}"
         );
     }
+}
+
+/// A receive on a channel whose socket is shut down in both directions ends the same on every system: the
+/// end of the stream, the channel not poisoned (no byte of a frame came, and nothing was left to set back)
+///
+/// Apple systems refuse the read timeout on such a socket (setsockopt(2) `EINVAL`, "The socket has been shut
+/// down"); the test checks that it does reach that answer there, and runs under a watchdog so a read that
+/// waited instead fails rather than hangs
+#[test]
+fn a_shut_down_socket_reads_the_end_of_the_stream_on_every_system() {
+    let server = party(1, "server");
+    let client_party = party(2, "client");
+    let server_cert = server.cred.cert().clone();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+    let h = thread::spawn(move || {
+        let ch = SecureChannel::accept(
+            listener.accept().unwrap().0,
+            &server.cred,
+            &Policy::knowing(&[&party(2, "client")]),
+        )
+        .unwrap();
+        // the server stays open: only the client's own socket is shut down
+        let _ = done_rx.recv_timeout(Duration::from_secs(30));
+        drop(ch);
+    });
+    let s = TcpStream::connect(addr).unwrap();
+    let raw = s.try_clone().unwrap();
+    let mut ch = SecureChannel::connect(
+        s,
+        &client_party.cred,
+        &Policy::knowing(&[&party(1, "server")]),
+        &server_cert,
+    )
+    .unwrap();
+    raw.shutdown(std::net::Shutdown::Both).unwrap();
+
+    let set = raw.set_read_timeout_or_shut(Some(DEADLINE)).unwrap();
+    if cfg!(target_vendor = "apple") {
+        assert_eq!(
+            set,
+            TimeoutSet::ShutDown,
+            "the path under test is not reached"
+        );
+    } else {
+        assert_eq!(set, TimeoutSet::Applied);
+    }
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        let first = ch.recv_before(DEADLINE);
+        let second = ch.recv_before(DEADLINE);
+        let _ = tx.send((first, second));
+    });
+    let (first, second) = rx
+        .recv_timeout(MARGIN * 4)
+        .expect("a receive on a shut-down socket waited");
+    assert!(matches!(first, Err(ChannelError::Closed)), "{first:?}");
+    assert!(matches!(second, Err(ChannelError::Closed)), "{second:?}");
+    done_tx.send(()).unwrap();
+    h.join().unwrap();
+}
+
+/// Only the system's shut-down answer is taken as one: the standard library's own refusal of a zero timeout
+/// stays an error
+#[test]
+fn a_refused_timeout_that_is_not_the_shut_down_answer_stays_an_error() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let s = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let e = s
+        .set_read_timeout_or_shut(Some(Duration::ZERO))
+        .expect_err("a zero timeout is refused");
+    assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput);
+    assert_eq!(e.raw_os_error(), None);
 }

@@ -22,7 +22,7 @@ use alice_sign::{KeyPair, PublicKey};
 use super::AnonymousChannel;
 use crate::noise::nk::test_ephemeral;
 use crate::noise::Keypair;
-use crate::{Credential, PeerPolicy, ReadTimeout};
+use crate::{Credential, PeerPolicy, ReadTimeout, TimeoutSet};
 
 const ISSUED_AT: u64 = 1_800_000_000;
 const NOT_AFTER: u64 = 1_800_086_400;
@@ -145,6 +145,9 @@ impl ReadTimeout for Recording {
     }
     fn set_read_timeout(&self, t: Option<Duration>) -> std::io::Result<()> {
         self.inner.set_read_timeout(t)
+    }
+    fn set_read_timeout_or_shut(&self, t: Option<Duration>) -> std::io::Result<TimeoutSet> {
+        self.inner.set_read_timeout_or_shut(t)
     }
 }
 

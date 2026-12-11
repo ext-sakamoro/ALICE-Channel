@@ -522,7 +522,46 @@ pub trait ReadTimeout {
     /// # Errors
     /// The stream's own
     fn set_read_timeout(&self, timeout: Option<Duration>) -> std::io::Result<()>;
+    /// Set the read timeout, telling a socket the system has already shut down apart from a failure
+    ///
+    /// The default is [`Self::set_read_timeout`] with every error kept as an error; a stream answers
+    /// [`TimeoutSet::ShutDown`] only when its system says the socket is shut down for good, so that a read on it
+    /// returns at once (what is still buffered, then the end of the stream or the reset) and cannot wait
+    ///
+    /// # Errors
+    /// The stream's own, other than the shut-down answer
+    fn set_read_timeout_or_shut(&self, timeout: Option<Duration>) -> std::io::Result<TimeoutSet> {
+        self.set_read_timeout(timeout).map(|()| TimeoutSet::Applied)
+    }
 }
+
+/// What setting a read timeout did
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TimeoutSet {
+    /// The timeout is in force
+    Applied,
+    /// The socket is shut down in both directions, so the system takes no option; a read returns at once
+    ShutDown,
+}
+
+/// The shut-down answer of a socket timeout call: on Apple systems `setsockopt` refuses every option with
+/// `EINVAL` once a socket can neither receive nor send (setsockopt(2): "\[EINVAL\] The socket has been shut
+/// down"; xnu `sosetoptlock` checks `SS_CANTRCVMORE | SS_CANTSENDMORE` before the option), and the receive path
+/// (`soreceive`) never waits on a socket that cannot receive. Other systems take the option and read the end
+/// of the stream, so they never give this answer
+fn socket_timeout_set(r: std::io::Result<()>) -> std::io::Result<TimeoutSet> {
+    match r {
+        Ok(()) => Ok(TimeoutSet::Applied),
+        // the system's own EINVAL only: the standard library's refusal of a zero timeout has no OS code
+        #[cfg(target_vendor = "apple")]
+        Err(e) if e.raw_os_error() == Some(APPLE_EINVAL) => Ok(TimeoutSet::ShutDown),
+        Err(e) => Err(e),
+    }
+}
+
+/// `EINVAL` on Apple systems (`<sys/errno.h>`)
+#[cfg(target_vendor = "apple")]
+const APPLE_EINVAL: i32 = 22;
 
 impl ReadTimeout for std::net::TcpStream {
     fn read_timeout(&self) -> std::io::Result<Option<Duration>> {
@@ -530,6 +569,9 @@ impl ReadTimeout for std::net::TcpStream {
     }
     fn set_read_timeout(&self, timeout: Option<Duration>) -> std::io::Result<()> {
         Self::set_read_timeout(self, timeout)
+    }
+    fn set_read_timeout_or_shut(&self, timeout: Option<Duration>) -> std::io::Result<TimeoutSet> {
+        socket_timeout_set(Self::set_read_timeout(self, timeout))
     }
 }
 
@@ -540,6 +582,9 @@ impl ReadTimeout for std::os::unix::net::UnixStream {
     }
     fn set_read_timeout(&self, timeout: Option<Duration>) -> std::io::Result<()> {
         Self::set_read_timeout(self, timeout)
+    }
+    fn set_read_timeout_or_shut(&self, timeout: Option<Duration>) -> std::io::Result<TimeoutSet> {
+        socket_timeout_set(Self::set_read_timeout(self, timeout))
     }
 }
 
@@ -571,7 +616,10 @@ fn read_counted<S: Read + ReadTimeout>(
         if left.is_zero() {
             return Err(ChannelError::Timeout);
         }
-        stream.set_read_timeout(Some(left)).map_err(|e| io(&e))?;
+        // a shut-down socket takes no timeout but does not wait either, so its read is the same as elsewhere
+        stream
+            .set_read_timeout_or_shut(Some(left))
+            .map_err(|e| io(&e))?;
         match stream.read(&mut buf[filled..]) {
             Ok(0) => return Err(ChannelError::Closed),
             Ok(n) => {
@@ -614,7 +662,10 @@ fn read_frame_before<S: Read + ReadTimeout>(
         read_before(stream, clock, &mut body, end)?;
         Ok(body)
     })();
-    stream.set_read_timeout(before).map_err(|e| io(&e))?;
+    // nothing to set back on a shut-down socket
+    stream
+        .set_read_timeout_or_shut(before)
+        .map_err(|e| io(&e))?;
     read
 }
 
@@ -634,9 +685,9 @@ pub(crate) fn read_frame_within<S: Read + ReadTimeout>(
     let mut taken = 0;
     let read = frame_by(stream, clock, end, &mut taken);
     // the stream's own timeout is set back whatever happened
-    let restored = stream.set_read_timeout(before);
+    let restored = stream.set_read_timeout_or_shut(before);
     match read {
-        Ok(frame) => restored.map(|()| frame).map_err(|e| (io(&e), true)),
+        Ok(frame) => restored.map(|_| frame).map_err(|e| (io(&e), true)),
         // a stream left with the call's short timeout is not used on as if nothing had happened
         Err(e) => Err((e, taken > 0 || restored.is_err())),
     }
