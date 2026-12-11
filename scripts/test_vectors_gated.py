@@ -3,14 +3,20 @@
 `test-vectors`: a reused ephemeral key voids the handshake's guarantees (Noise rev 34 sections 5.3 and
 14), so no build that ships may reach one. This checks that:
 
-- the source: every `pub fn` under src/ with a parameter of a key type (`Keypair`, or a byte array of 32 or
-  of a `*KEY*` / `*SECRET*` / `*SEED*` length), whatever the parameter is called, is in exactly one of
-  EPHEMERAL (gated as listed there: a `#[cfg(...)]` naming `feature = "test-vectors"` on the function, or a
-  `#[cfg(test)]` module around it, not public API) or NOT_EPHEMERAL (with the reason it does not take an
-  ephemeral key). A function found and not listed, a listed one not found, one in both tables, a wrong gate,
-  a reason under 12 characters, or 0 found is a failure. The scan is by type and not by name: a self-check
-  runs it on synthetic sources (a fixed-ephemeral function whose parameter is named `kp`, of type `Keypair`
-  and of type `[u8; 32]`) and fails unless each is reported as unlisted
+- the source: every public function under src/ (free functions, inherent and trait `impl` methods, public
+  trait declarations, with any `const` / `async` / `unsafe` qualifier) with a parameter whose type holds a key
+  (`Keypair`, or `[u8; N]` with N = 32 or a const of value 32, or an N this crate cannot resolve), whatever
+  the parameter is called, is in exactly one of EPHEMERAL (gated as listed there: a `cfg` naming
+  `feature = "test-vectors"` on the function or around it, or a `cfg(test)` scope, not public API) or
+  NOT_EPHEMERAL (with the reason it does not take an ephemeral key), keyed by file and `Type::function`.
+  The signatures are read by parsing the source with syn (scripts/sigscan, modules followed from lib.rs;
+  a file no module reaches, a `#[path]` module or a source that does not parse is a failure), not by
+  matching text. A function found and not listed, a listed one not found, one in both tables, a wrong gate,
+  a reason under 12 characters, or 0 read or found is a failure. A self-check runs the scan on synthetic
+  sources, one fixed-ephemeral function per form a text match misses (parameter named `kp`, `[u8; 32]`, a
+  const length, a foreign length, `const fn`, `async fn`, `unsafe fn`, generics over several lines,
+  `Option<Keypair>`, a trait impl, a file module), and on the real source with a stale row; it fails unless
+  each is reported
 - the manifest: `test-vectors` is a feature, it is not in `default`, and no other feature names it
   (`test-vectors`, `dep:...` or `alice-channel/test-vectors` in its list)
 - the type system: a crate that depends on this one with its default features, or with every feature
@@ -40,31 +46,31 @@ GATE_CFG_TEST = "cfg-test-module"
 
 # every public function that takes an ephemeral key: (file under src/, function) -> its gate
 EPHEMERAL = {
-    ("anonymous.rs", "start_with_ephemeral"): GATE_FEATURE,
-    ("anonymous.rs", "with_ephemeral"): GATE_FEATURE,
-    ("noise/nk.rs", "initiator_with_ephemeral"): GATE_FEATURE,
-    ("noise/nk.rs", "responder_with_ephemeral"): GATE_FEATURE,
+    ("anonymous.rs", "Initiate::start_with_ephemeral"): GATE_FEATURE,
+    ("anonymous.rs", "Respond::with_ephemeral"): GATE_FEATURE,
+    ("noise/nk.rs", "NkHandshakeState::initiator_with_ephemeral"): GATE_FEATURE,
+    ("noise/nk.rs", "NkHandshakeState::responder_with_ephemeral"): GATE_FEATURE,
     ("noise/nk.rs", "set"): GATE_CFG_TEST,
-    ("noise.rs", "initiator_with_ephemeral"): GATE_FEATURE,
-    ("noise.rs", "responder_with_ephemeral"): GATE_FEATURE,
-    ("datagram.rs", "start_with_ephemeral"): GATE_FEATURE,
-    ("datagram.rs", "respond_with_ephemeral"): GATE_FEATURE,
+    ("noise.rs", "HandshakeState::initiator_with_ephemeral"): GATE_FEATURE,
+    ("noise.rs", "HandshakeState::responder_with_ephemeral"): GATE_FEATURE,
+    ("datagram.rs", "Initiator::start_with_ephemeral"): GATE_FEATURE,
+    ("datagram.rs", "Responder::respond_with_ephemeral"): GATE_FEATURE,
 }
 
-# every other public function that takes a key type: (file under src/, function) -> why it is not an
-# ephemeral key (a long-term static key, a peer's public key, a hash)
+# public functions that take a key and do not take an ephemeral one, with the reason
 NOT_EPHEMERAL = {
-    ("anonymous.rs", "start"): "the responder's public static key; the ephemeral key is drawn inside",
-    ("anonymous.rs", "new"): "the responder's long-term static key; the ephemeral key is drawn inside",
+    ("anonymous.rs", "Initiate::start"): "the responder's public static key; the ephemeral key is drawn inside",
+    ("anonymous.rs", "Respond::new"): "the responder's long-term static key; the ephemeral key is drawn inside",
     ("anonymous.rs", "accept_messages"): "the responder's long-term static key for each accepted handshake",
-    ("lib.rs", "new"): "the node's long-term Noise static key",
+    ("lib.rs", "Credential::new"): "the node's long-term Noise static key",
     ("lib.rs", "sign_handshake"): "the handshake hash to sign, not a key",
-    ("noise/nk.rs", "responder"): "the responder's long-term static key; the ephemeral key is drawn inside",
-    ("noise/suspend.rs", "of_handshake_hash"): "the handshake hash a suspend token is bound to, not a key",
-    ("noise/suspend.rs", "from_bytes"): "the host's long-term suspend key from its own secret storage",
-    ("noise.rs", "initiator"): "the initiator's long-term static key; the ephemeral key is drawn inside",
-    ("noise.rs", "responder"): "the responder's long-term static key; the ephemeral key is drawn inside",
-    ("noise.rs", "write_message_with"): "a callback given the handshake hash, not a key parameter",
+    ("noise/nk.rs", "NkHandshakeState::initiator"): "the responder's public static key (rs); the ephemeral key is drawn inside",
+    ("noise/nk.rs", "NkHandshakeState::responder"): "the responder's long-term static key; the ephemeral key is drawn inside",
+    ("noise/suspend.rs", "ChannelId::of_handshake_hash"): "the handshake hash a suspend token is bound to, not a key",
+    ("noise/suspend.rs", "SuspendKey::from_bytes"): "the host's long-term suspend key from its own secret storage",
+    ("noise.rs", "Keypair::from_secret"): "builds a static key pair from stored secret bytes; a handshake draws its ephemeral key itself and takes a Keypair here only through the gated *_with_ephemeral constructors",
+    ("noise.rs", "HandshakeState::initiator"): "the initiator's long-term static key and the responder's public key; the ephemeral key is drawn inside",
+    ("noise.rs", "HandshakeState::responder"): "the responder's long-term static key; the ephemeral key is drawn inside",
 }
 
 # fixture call -> (the function E0599 must name, the type the same line must name); one per GATE_FEATURE
@@ -140,79 +146,50 @@ def lib_rs() -> str:
     return "\n".join(parts)
 
 
-PUB_FN = re.compile(r"^(\s*)pub fn (\w+)\s*(?:<[^>]*>)?\s*\(")
-MOD = re.compile(r"^(\s*)(?:pub(?:\([^)]*\))?\s+)?mod \w+\s*\{")
+# the names of key types besides 32-byte arrays (the scanner looks through references, Option and tuples)
+KEY_TYPES = ["Keypair"]
+SIGSCAN = ROOT / "scripts" / "sigscan"
 
 
-def params(text: str, open_at: int) -> str:
-    depth = 0
-    for i in range(open_at, len(text)):
-        if text[i] == "(":
-            depth += 1
-        elif text[i] == ")":
-            depth -= 1
-            if depth == 0:
-                return text[open_at + 1 : i]
-    raise ValueError("unbalanced parameter list")
+def sigscan(src: Path) -> tuple[int, dict[tuple[str, str], list[str]], list[str]]:
+    """the public functions under `src` that take a key, read by parsing the source with syn
+    (scripts/sigscan): (functions read, (file, qualified name) -> cfg attributes, problems)"""
+    args = ["cargo", "run", "--quiet", "--release", "--locked", "--manifest-path", str(SIGSCAN / "Cargo.toml"),
+            "--target-dir", str(ROOT / "target" / "sigscan"), "--", str(src)]
+    for k in KEY_TYPES:
+        args += ["--key-type", k]
+    out = subprocess.run(args, capture_output=True, text=True, check=False)
+    found: dict[tuple[str, str], list[str]] = {}
+    problems = []
+    read = 0
+    for line in out.stdout.splitlines():
+        f = line.split("\t")
+        if f[0] == "fn":
+            key = (f[1], f[3])
+            if key in found:
+                problems.append(f"src/{key[0]}: `{key[1]}` defined twice with a key parameter")
+            found[key] = [g for g in f[4].split(";") if g]
+        elif f[0] == "problem":
+            problems.append(f"sigscan: {f[1]}")
+        elif f[0] == "scanned":
+            read = int(f[1])
+    if out.returncode != 0 and not problems:
+        problems.append(f"sigscan exited {out.returncode}: {out.stderr.strip()[-400:]}")
+    return read, found, problems
 
 
-KEY_TYPE = re.compile(r"\bKeypair\b|\[u8;\s*(?:32|[\w:]*(?:KEY|SECRET|SEED)\w*)\s*\]")
-
-
-def takes_key(plist: str) -> bool:
-    """a parameter of a key type, whatever its name"""
-    for param in re.split(r",(?![^<\[(]*[>\])])", plist):
-        if ":" in param and KEY_TYPE.search(param.split(":", 1)[1]):
-            return True
-    return False
-
-
-def attributes_above(lines: list[str], index: int) -> list[str]:
-    out = []
-    i = index - 1
-    while i >= 0 and lines[i].strip().startswith(("#[", "///", "//")):
-        out.append(lines[i].strip())
-        i -= 1
-    return out
-
-
-def gate_of(lines: list[str], index: int) -> str | None:
-    if any(a.startswith("#[cfg") and 'feature = "test-vectors"' in a for a in attributes_above(lines, index)):
+def gate_of(cfgs: list[str]) -> str | None:
+    """the feature gate (a cfg on the function or around it naming the feature), else a `cfg(test)` scope"""
+    if any('feature = "test-vectors"' in c for c in cfgs):
         return GATE_FEATURE
-    indent = len(lines[index]) - len(lines[index].lstrip())
-    for i in range(index - 1, -1, -1):
-        m = MOD.match(lines[i])
-        if m and len(m.group(1)) < indent:
-            if "#[cfg(test)]" in attributes_above(lines, i):
-                return GATE_CFG_TEST
-            indent = len(m.group(1))
+    if any(re.fullmatch(r"cfg \(test\)", c) for c in cfgs):
+        return GATE_CFG_TEST
     return None
 
 
-def source_files() -> dict[str, str]:
-    src = ROOT / "src"
-    return {path.relative_to(src).as_posix(): path.read_text(encoding="utf-8") for path in sorted(src.rglob("*.rs"))}
-
-
-def source_problems(files: dict[str, str] | None = None) -> tuple[int, list[str]]:
-    files = source_files() if files is None else files
-    found: dict[tuple[str, str], str | None] = {}
-    problems = []
-    for rel, text in files.items():
-        lines = text.splitlines()
-        offsets = [0]
-        for line in lines:
-            offsets.append(offsets[-1] + len(line) + 1)
-        for index, line in enumerate(lines):
-            m = PUB_FN.match(line)
-            if not m:
-                continue
-            if not takes_key(params(text, offsets[index] + m.end() - 1)):
-                continue
-            key = (rel, m.group(2))
-            if key in found:
-                problems.append(f"src/{key[0]}: `{key[1]}` defined twice with a key parameter")
-            found[key] = gate_of(lines, index)
+def source_problems(src: Path | None = None) -> tuple[int, list[str]]:
+    read, raw, problems = sigscan(ROOT / "src" if src is None else src)
+    found = {key: gate_of(cfgs) for key, cfgs in raw.items()}
     for key in sorted(set(EPHEMERAL) & set(NOT_EPHEMERAL)):
         problems.append(f"src/{key[0]}: `{key[1]}` is in both EPHEMERAL and NOT_EPHEMERAL")
     for key, reason in sorted(NOT_EPHEMERAL.items()):
@@ -228,33 +205,64 @@ def source_problems(files: dict[str, str] | None = None) -> tuple[int, list[str]
             problems.append(f"src/{key[0]}: `{key[1]}` is gated as {gate}, EPHEMERAL says {want}")
         else:
             print(f"ok   src/{key[0]}: `{key[1]}` ({gate})")
-    for key in sorted((set(EPHEMERAL) | set(NOT_EPHEMERAL)) - set(found)):
-        problems.append(f"src/{key[0]}: `{key[1]}` is listed and was not found with a key parameter")
-    if not found:
-        problems.append("no public function with a key parameter was found (the scan read nothing)")
-    gated = {c for (_, f), g in EPHEMERAL.items() if g == GATE_FEATURE for c in CALLS if CALLS[c][0] == f}
-    if len(CALLS) != sum(1 for g in EPHEMERAL.values() if g == GATE_FEATURE) or gated != set(CALLS):
+    if src is None:
+        for key in sorted((set(EPHEMERAL) | set(NOT_EPHEMERAL)) - set(found)):
+            problems.append(f"src/{key[0]}: `{key[1]}` is listed and was not found with a key parameter")
+    if read == 0 or not found:
+        problems.append(f"the scan read {read} functions and found {len(found)} with a key parameter")
+    gated = {f"{owner}::{item}" for item, owner in CALLS.values()}
+    if gated != {name for (_, name), g in EPHEMERAL.items() if g == GATE_FEATURE} or len(gated) != len(CALLS):
         problems.append("CALLS does not have one fixture call per feature-gated entry of EPHEMERAL")
+    print(f"scanned {read} public functions, {len(found)} take a key")
     return len(found), problems
 
 
-# a fixed-ephemeral function under a name the old name-based scan did not know, by each key type
+# fixed-ephemeral functions written the ways a text match misses: each must be reported as unlisted
 TOOTH = {
-    "keypair": "impl Initiate {\n    pub fn start_with_kp(responder: [u8; 4], kp: Keypair) -> Self {\n        todo!()\n    }\n}\n",
+    "keypair_kp": "pub struct I;\nimpl I {\n    pub fn start_with_kp(responder: [u8; 4], kp: Keypair) -> Self {\n        todo!()\n    }\n}\n",
     "bytes": "pub fn start_with_bytes(peer: &[u8], kp: [u8; 32]) -> u8 {\n    0\n}\n",
+    "const_len": "pub const DH_LEN: usize = 32;\npub fn start_fixed(e: [u8; DH_LEN]) {}\n",
+    "const_fn": "pub const fn from_bytes(b: [u8; 32]) -> u8 {\n    0\n}\n",
+    "async_fn": "pub async fn go(kp: Keypair) {}\n",
+    "unsafe_fn": "pub unsafe fn go(kp: &Keypair) {}\n",
+    "multiline_generics": "pub fn x<\n    T,\n>(t: T, kp: Option<Keypair>) {}\n",
+    "trait_impl": "pub struct K;\nimpl From<[u8; 32]> for K {\n    fn from(b: [u8; 32]) -> Self {\n        K\n    }\n}\n",
+    "foreign_len": "pub fn start(e: [u8; other_crate::LEN]) {}\n",
+    "file_module": None,
 }
 
 
 def self_check() -> tuple[int, list[str]]:
-    """the source scan reports each TOOTH function as unlisted (it reads types, not parameter names)"""
+    """the scan reports each TOOTH function as unlisted (it parses the source, so qualifiers, line breaks,
+    const lengths, trait impls and file modules do not hide a key parameter)"""
+    import tempfile
+
     problems = []
     for name, body in TOOTH.items():
-        _, found = source_problems({f"tooth_{name}.rs": body})
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d)
+            if body is None:
+                (src / "lib.rs").write_text("pub mod inner;\n", encoding="utf-8")
+                (src / "inner.rs").write_text("pub fn start(kp: Keypair) {}\n", encoding="utf-8")
+            else:
+                (src / "lib.rs").write_text(body, encoding="utf-8")
+            _, found = source_problems(src)
         if not any("in neither EPHEMERAL nor NOT_EPHEMERAL" in p for p in found):
             problems.append(f"self-check: the scan did not report the `{name}` tooth as unlisted: {found}")
         else:
             print(f"ok   self-check: `{name}` tooth reported")
-    return len(TOOTH), problems
+    # a listed function that is gone is reported (a stale row would otherwise hide a renamed one)
+    phantom = ("noise.rs", "HandshakeState::removed_since")
+    NOT_EPHEMERAL[phantom] = "a row for a function that does not exist"
+    try:
+        _, found = source_problems()
+    finally:
+        del NOT_EPHEMERAL[phantom]
+    if not any("`HandshakeState::removed_since` is listed and was not found" in p for p in found):
+        problems.append(f"self-check: a stale NOT_EPHEMERAL row was not reported: {found}")
+    else:
+        print("ok   self-check: stale row reported")
+    return len(TOOTH) + 1, problems
 
 
 def manifest_problems() -> tuple[int, list[str]]:

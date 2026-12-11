@@ -1,0 +1,15 @@
+[package]
+name = "sigscan"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Lists the public function signatures of a crate's source by parsing it (for scripts/test_vectors_gated.py)"
+license = "LicenseRef-Proprietary"
+
+[dependencies]
+proc-macro2 = { version = "1", default-features = false, features = ["span-locations"] }
+quote = { version = "1", default-features = false }
+syn = { version = "2", default-features = false, features = ["full", "parsing", "printing"] }
+
+# not a member of the crate's workspace
+[workspace]
