@@ -5,6 +5,7 @@ All notable changes to ALICE-Channel are documented here. While crates.io is fro
 ## [Unreleased]
 
 ### Changed
+- scripts/test_vectors_gated.py: 一時鍵を受ける公開関数を引数名でなく型 (鍵の型) で探す 鍵の型を受ける公開関数はすべて、feature `test-vectors` の裏に置く表か、一時鍵でない理由を書いた表のどちらか 1 つに載っていなければ失敗する (載っていない / 見つからない / 両方 / 理由が短い / 0 件) 引数名を変えた固定一時鍵の関数を合成した source で検査器自身を毎回確かめる
 - 固定の一時鍵 (ephemeral) を受け取る公開の関数を全て cargo feature `test-vectors` (既定で off) の裏に移す (破壊的変更): `NkHandshakeState::initiator_with_ephemeral` / `responder_with_ephemeral`、`HandshakeState::initiator_with_ephemeral` / `responder_with_ephemeral`、`datagram::Initiator::start_with_ephemeral`、`datagram::Responder::respond_with_ephemeral` の 6 本 (匿名 handshake の 2 本は既に feature の裏) 一時鍵の使い回しは Noise の保証を無くす (Noise rev 34 の 5.3 / 14 節) ため、出荷する build からは呼べない 利用する repo の main に呼び出しは 0 件 (2026-12-11 の grep)
   - `scripts/test_vectors_gated.py` は src/ の `pub fn` のうち `e` か名前に `ephemeral` を含む `Keypair` (または `Option<Keypair>`) の引数を持つものを全て数え、表 (`EPHEMERAL`、feature の裏 8 本と `#[cfg(test)]` の module の 1 本) と突き合わせる 表にない関数・見つからない関数・違う gate・0 件は失敗 依存する crate からの呼び出しは 8 本全てを既定の feature と `async` で E0599 (関数名と型の名前を含む行) にし、`test-vectors` を付けた対照で compile できることを見る
   - 公開の vector と記録した bytes の試験 (`tests/noise_vectors.rs` 12 本、`tests/noise_nk_vectors.rs` 8 本、`tests/semantics_golden.rs` 4 本、`tests/datagram.rs` の `a_fixed_handshake_gives_fixed_packets`) は feature `test-vectors` の時だけ build する CI の Law tests の step は `--features test-vectors` で `noise_nk_vectors=8` を足し、匿名 handshake の vector の step は `datagram=22` を足した (`scripts/run_tests.sh` が本数を数える) preflight を生成し直した
