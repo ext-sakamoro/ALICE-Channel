@@ -45,7 +45,9 @@ use std::collections::BTreeMap;
 use alice_identity::device_cert::DeviceCert;
 
 use crate::clock::Clock;
-use crate::noise::{DatagramTransport, HandshakeState, Keypair, NoiseError};
+#[cfg(any(test, feature = "test-vectors"))]
+use crate::noise::Keypair;
+use crate::noise::{DatagramTransport, HandshakeState, NoiseError};
 use crate::{
     dial_key, expect_subject, sign_handshake, verify_peer, write_signed, ChannelError, Credential,
     PeerPolicy, PROLOGUE,

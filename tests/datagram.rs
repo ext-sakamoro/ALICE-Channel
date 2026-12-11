@@ -7,9 +7,11 @@
 
 use std::collections::BTreeMap;
 
+#[cfg(feature = "test-vectors")]
+use alice_channel::datagram::DATAGRAM_AD;
 use alice_channel::datagram::{
     Confirmed, DatagramChannel, DatagramError, InitTimestamp, Initiator, Pending, Responder,
-    DATAGRAM_AD, KIND_DATA, REPLAY_WINDOW,
+    KIND_DATA, REPLAY_WINDOW,
 };
 use alice_channel::noise::Keypair;
 use alice_channel::{ChannelError, Credential, PeerPolicy};
@@ -468,6 +470,7 @@ fn a_fixed_handshake_gives_fixed_packets() {
 /// so their digests were recorded again (2026-11-09) for alice-identity 2.0 (certificate version 3, the
 /// device id derived from the subject and the key); the confirmation and the data packet did not move. A change to the layout, the nonce or the associated data
 /// changes them
+#[cfg(feature = "test-vectors")]
 const GOLDEN: [&str; 4] = [
     "051d650ee3a9a421382e4b52d73d65eacb9872c68a1ee1a63818e41e065b2b70",
     "b34769c1dbdc764af26e47aec49a2e447a62cf28892ad4f33ec27325b33f6f73",
